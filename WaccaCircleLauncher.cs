@@ -1,34 +1,106 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using System.Linq;
+using System.Media;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
-using System.Linq;
+using System.Windows.Shapes;
 using Newtonsoft.Json;
-using System.Diagnostics;
-using System.Media;
-using System.Threading;
-using WaccaCircle;
+
 namespace SpinWheelApp
 {
+    // ---- UI bridge: lets the (non-UI) WaccaCircle input loops marshal calls
+    // onto the WPF dispatcher without referencing the removed WinForms form. ----
+    public static class WaccaUi
+    {
+        private static MainWindow _window;
+
+        /// <summary>Folder holding the AutoHotKey helpers (VolSet.ahk, ...).</summary>
+        public static string AhkFolder
+        {
+            get
+            {
+                string baseDir = System.IO.Path.GetDirectoryName(
+                    System.Reflection.Assembly.GetExecutingAssembly().Location)
+                    ?? AppDomain.CurrentDomain.BaseDirectory;
+                return System.IO.Path.Combine(baseDir, "ahk");
+            }
+        }
+
+        public static void Attach(MainWindow window) { _window = window; }
+
+        /// <summary>Run an action on the UI thread (fire and forget).</summary>
+        public static void Ui(Action action)
+        {
+            var w = _window;
+            if (w == null || action == null) return;
+            if (w.Dispatcher.CheckAccess()) action();
+            else w.Dispatcher.BeginInvoke(action);
+        }
+
+        /// <summary>Run a function on the UI thread and wait for its result.</summary>
+        public static T Ui<T>(Func<T> func)
+        {
+            var w = _window;
+            if (w == null || func == null) return default(T);
+            if (w.Dispatcher.CheckAccess()) return func();
+            return w.Dispatcher.Invoke(func);
+        }
+
+        /// <summary>Close the window from a background thread (Alt+F4 style).</summary>
+        public static void CloseWindow()
+        {
+            var w = _window;
+            if (w == null) return;
+            if (w.Dispatcher.CheckAccess()) w.Close();
+            else w.Dispatcher.BeginInvoke(new Action(w.Close));
+        }
+
+        /// <summary>
+        /// Show the window for the keyboard-only app and block until it is closed
+        /// (or the cancellation token fires). Replaces the old Application.Run(form).
+        /// </summary>
+        public static void RunKeyboardWindow(CancellationTokenSource cts)
+        {
+            var w = _window;
+            if (w == null) return;
+            w.Closed += (s, e) => { if (cts != null) cts.Cancel(); };
+            if (cts != null)
+                cts.Token.Register(() => CloseWindow());
+            // Push the window on screen, then keep pumping the dispatcher until
+            // the window closes (cts fires from Closed) - replaces Application.Run(form).
+            w.Dispatcher.BeginInvoke(new Action(w.Show),
+                System.Windows.Threading.DispatcherPriority.Background);
+        }
+    }
+
+    /* =========================================================================
+     * Roue de vignettes carrées 100 % vectorielle (aucun mp4, aucun overlay.png).
+     * - scène de fond vectorielle : WaccaBackground.cs
+     * - switch en haut à droite "Wacca" <-> "Other Games" (dossiers Wacca / Games)
+     * - sous-menu de réglages en quartiers (WaccaWedgeMenu.cs) piloté par la molette
+     * - animations GPU fluides et vignettes gelées (Freeze) mises en cache
+     * - sauvegarde JSON séparée Games / Wacca (rétrocompatible)
+     * ========================================================================= */
     public class WaccaCircleLauncher
     {
         [STAThread]
         public static Application Main(MainWindow mainWindow, Application previousApp = null)
         {
-            // Create a new Application instance
-            var app = new Application();
-
-            // Run the new Application with the new window
+            var app = Application.Current ?? previousApp ?? new Application();
             app.Run(mainWindow);
             return app;
-
         }
     }
+
     public class GameEntry
     {
         public string Title { get; set; }
@@ -36,857 +108,1044 @@ namespace SpinWheelApp
         public int AppNumber { get; set; }
     }
 
-    public class ParamWrittenInTheJson
+    public class LauncherConfigJson
     {
         public Dictionary<string, GameEntry> Games { get; set; }
-        public WaccaColor TitleWaccaColor { get; set; }
-        public WaccaColor DescriptionWaccaColor { get; set; }
+        public Dictionary<string, GameEntry> Wacca { get; set; }
         public string FontFamily { get; set; }
         public string WaccaReversePath { get; set; }
     }
 
     public static class ParamStoredInRam
     {
-        public static WaccaColor TitleWaccaColor = new WaccaColor(0, 0, 1);
-        public static WaccaColor DescriptionWaccaColor = new WaccaColor(200, 0.8, 1);     // Blue 
-
         public static string FontFamily = "Arial";
-
         public static List<string> Titles = new List<string>();
         public static List<string> Descriptions = new List<string>();
         public static List<int> AppNumber = new List<int>();
         public static List<string> FileNames = new List<string>();
+        public static Dictionary<string, GameEntry> GamesEntries =
+            new Dictionary<string, GameEntry>(StringComparer.OrdinalIgnoreCase);
+        public static Dictionary<string, GameEntry> WaccaEntries =
+            new Dictionary<string, GameEntry>(StringComparer.OrdinalIgnoreCase);
         public static string WaccaReversePath = null;
     }
 
     public partial class MainWindow : Window
     {
+        private static readonly string execPath =
+            System.IO.Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location)
+            ?? AppDomain.CurrentDomain.BaseDirectory;
+
+        public static readonly string configName = System.IO.Path.Combine(execPath, "WaccaCircleLauncher.json");
+        private static readonly string gamesPath = System.IO.Path.Combine(execPath, "Games");
+        private static readonly string waccaPath = System.IO.Path.Combine(execPath, "Wacca");
+
+        private static readonly string[] imageExtensions =
+            { ".bmp", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".tif", ".tiff" };
+        private static readonly string[] gameExtensions =
+            { ".bat", ".exe", ".vbs", ".ahk", ".lnk" };
+
+        // ---- état public compatible avec WaccaCircle.cs -------------------
+        public static int current = 0;
+        public static List<int> wheelAppNumber = new List<int>();
+
+        private sealed class CatalogItem
+        {
+            public string FileKey;
+            public string ExePath;
+            public string ImagePath;
+            public string Title;
+            public string Description;
+            public int AppNumber;
+            public BitmapSource Thumbnail;
+        }
+
+        private sealed class WheelSlot
+        {
+            public Border Root;
+            public Border OuterBorder;
+            public Image Img;
+            public TranslateTransform Translate;
+            public ScaleTransform Scale;
+        }
+
+        private sealed class MiniSlot
+        {
+            public Border Frame;
+            public Image Img;
+        }
+
+        private readonly List<CatalogItem> _catalog = new List<CatalogItem>();
+        private readonly WheelSlot[] _slots = new WheelSlot[7];
+        private readonly MiniSlot[] _miniSlots = new MiniSlot[7];
+
+        private static readonly double[] SlotX = { -110, 80, 246, 500, 754, 920, 1110 };
+        private static readonly double[] SlotScale = { 0.42, 0.48, 0.72, 1.00, 0.72, 0.48, 0.42 };
+        private static readonly double[] SlotOpacity = { 0.0, 0.56, 0.92, 1.00, 0.92, 0.56, 0.0 };
+        private static readonly int[] SlotZ = { 1, 5, 15, 30, 15, 5, 1 };
+        private const double BaseThumbSize = 244.0;
+        private const double WheelY = WaccaBackground.WheelCenterY;
+
+        private Grid _mainGrid;
+        private Canvas _sceneCanvas;
+        private WaccaBackground _background;
+        private Canvas _wheelClipLayer;
+        private Canvas _miniLayer;
+        private Canvas _thumbLayer;
+        private Border _emptyOverlay;
+        private TextBlock _emptyText;
+
+        private Border _switchButton;
+        private TextBlock _switchText;
+        private bool _isWaccaMode = false;
+
+        private Border _leftPlateAccent, _centerPlateAccent, _rightPlateAccent;
+        private TextBlock _leftTitle, _leftDesc;
+        private TextBlock _centerTitle, _centerDesc;
+        private TextBlock _rightTitle, _rightDesc;
+        private SolidColorBrush _titleBrush;
+        private SolidColorBrush _descBrush;
+
+        private MediaElement _bgm;
+        private SoundPlayer _rotatePlayer;
+        private bool _hasRotateSound = false;
+        private bool _isClosing = false;
+        private bool _isRotating = false;
+        private int _catalogIndex = 0;
+
+        private static readonly Color GamesAccent = Color.FromRgb(0xB8, 0xFF, 0x26);
+        private static readonly Color WaccaAccent = Color.FromRgb(0xFF, 0x2D, 0x8F);
+        private static readonly Color CyanAccent = Color.FromRgb(0x23, 0xC4, 0xE0);
+
+        public bool IsWaccaMode { get { return _isWaccaMode; } }
+        public string CurrentFolderName { get { return _isWaccaMode ? "Wacca" : "Games"; } }
+
         protected override void OnSourceInitialized(EventArgs e)
         {
             base.OnSourceInitialized(e);
-
+            double screenW = SystemParameters.PrimaryScreenWidth;
             double screenH = SystemParameters.PrimaryScreenHeight;
-            if (screenH == 1080)
+            if (screenW > screenH)
+            {
+                double size = Math.Min(screenW, screenH);
+                Width = size;
+                Height = size;
+                Left = (screenW - size) / 2.0;
+                Top = (screenH - size) / 2.0;
+            }
+            else
             {
                 Width = 1080;
-                Height = 1080;
-                Left = (SystemParameters.PrimaryScreenWidth - Width) / 2;
-                Top = (screenH - Height) / 2;
+                Height = Math.Min(1600, screenH);
+                Left = (screenW - Width) / 2.0;
+                Top = Math.Max(0, (screenH - Height) / 2.0);
             }
         }
 
-        public static readonly string configName = "WaccaCircleLauncher.json";
-        public static void SaveConfig()
+        public MainWindow()
         {
-            var games = new Dictionary<string, GameEntry>();
+            Title = "WaccaCircleLauncher";
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            WindowStyle = WindowStyle.None;
+            ResizeMode = ResizeMode.NoResize;
+            Topmost = true;
+            Background = Brushes.Black;
 
-            for (int i = 0; i < ParamStoredInRam.Titles.Count; i++)
-            {
-                games[ParamStoredInRam.FileNames[i]] = new GameEntry
-                {
-                    Title = ParamStoredInRam.Titles[i],
-                    Description = ParamStoredInRam.Descriptions[i],
-                    AppNumber = ParamStoredInRam.AppNumber[i]
-                };
-            }
+            // Let the (non-UI) WaccaCircle input loops reach this window's dispatcher.
+            WaccaUi.Attach(this);
 
-            var data = new ParamWrittenInTheJson
+            LoadConfig();
+            _titleBrush = FreezeBrush(Colors.White);
+            _descBrush = FreezeBrush(Color.FromRgb(0x70, 0xD8, 0xFF));
+            InitRotateSound();
+            BuildScene();
+            BuildBGM();
+
+            Loaded += (s, e) =>
             {
-                Games = games,
-                TitleWaccaColor = ParamStoredInRam.TitleWaccaColor,
-                DescriptionWaccaColor = ParamStoredInRam.DescriptionWaccaColor,
-                FontFamily = ParamStoredInRam.FontFamily,
-                WaccaReversePath = ParamStoredInRam.WaccaReversePath
+                LoadFolder(false);
+                if (_bgm != null && _bgm.Source != null)
+                    _bgm.Play();
             };
 
-            string json = JsonConvert.SerializeObject(data, Formatting.Indented);
-            File.WriteAllText(configName, json);
+            Closing += (s, e) =>
+            {
+                if (_background != null)
+                    _background.Stop();
+            };
+        }
+
+        public static void SaveConfig()
+        {
+            try
+            {
+                var data = new LauncherConfigJson
+                {
+                    Games = new Dictionary<string, GameEntry>(ParamStoredInRam.GamesEntries, StringComparer.OrdinalIgnoreCase),
+                    Wacca = new Dictionary<string, GameEntry>(ParamStoredInRam.WaccaEntries, StringComparer.OrdinalIgnoreCase),
+                    FontFamily = string.IsNullOrWhiteSpace(ParamStoredInRam.FontFamily) ? "Arial" : ParamStoredInRam.FontFamily,
+                    WaccaReversePath = ParamStoredInRam.WaccaReversePath
+                };
+                File.WriteAllText(configName, JsonConvert.SerializeObject(data, Formatting.Indented));
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("Erreur sauvegarde config : " + ex.Message);
+            }
         }
 
         public static void LoadConfig()
         {
             if (!File.Exists(configName))
             {
-                Console.WriteLine($"{configName} not found!\nCreating config file...");
                 SaveConfig();
                 return;
             }
-
             try
             {
-                string json = File.ReadAllText(configName);
-                var data = JsonConvert.DeserializeObject<ParamWrittenInTheJson>(json);
-
-                if (data != null)
+                var data = JsonConvert.DeserializeObject<LauncherConfigJson>(File.ReadAllText(configName));
+                if (data == null)
                 {
-                    ParamStoredInRam.TitleWaccaColor = data.TitleWaccaColor;
-                    ParamStoredInRam.DescriptionWaccaColor = data.DescriptionWaccaColor;
-                    ParamStoredInRam.FontFamily = data.FontFamily;
-                    ParamStoredInRam.WaccaReversePath = data.WaccaReversePath;
-
-                    // Clear previous values
-                    ParamStoredInRam.Titles.Clear();
-                    ParamStoredInRam.Descriptions.Clear();
-                    ParamStoredInRam.AppNumber.Clear();
-
-                    foreach (var entry in data.Games)
-                    {
-                        if (File.Exists(gamesPath + '/' + entry.Key))
-                        {
-                            ParamStoredInRam.FileNames.Add(entry.Key);
-                            ParamStoredInRam.Titles.Add(entry.Value.Title);
-                            ParamStoredInRam.Descriptions.Add(entry.Value.Description);
-                            ParamStoredInRam.AppNumber.Add(entry.Value.AppNumber);
-                            imageList.Add("");
-                            exeList.Add("");
-                        }
-                    }
-
-                    Console.WriteLine($"Loaded {configName}!");
-                }
-                else
-                {
-                    Console.WriteLine("Config data was null. Creating a new one.");
                     SaveConfig();
+                    return;
                 }
+                ParamStoredInRam.FontFamily = string.IsNullOrWhiteSpace(data.FontFamily) ? "Arial" : data.FontFamily;
+                ParamStoredInRam.WaccaReversePath = data.WaccaReversePath;
+                ParamStoredInRam.GamesEntries = data.Games != null
+                    ? new Dictionary<string, GameEntry>(data.Games, StringComparer.OrdinalIgnoreCase)
+                    : new Dictionary<string, GameEntry>(StringComparer.OrdinalIgnoreCase);
+                ParamStoredInRam.WaccaEntries = data.Wacca != null
+                    ? new Dictionary<string, GameEntry>(data.Wacca, StringComparer.OrdinalIgnoreCase)
+                    : new Dictionary<string, GameEntry>(StringComparer.OrdinalIgnoreCase);
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Failed to load config: {ex.Message}\nCreating default config...");
+                Console.WriteLine("Échec lecture config : " + ex.Message);
                 SaveConfig();
             }
         }
 
-
-        private static MediaElement videoPlayer;
-        private static int currentWheelMode = -1;
-        private int CurrentDifficultyIndex = 0;
-        private static MediaElement bgm;
-        private Canvas myCanvas;
-        private static int completeCurrent = 4;
-
-        public static int current = 4;
-        public static List<int> wheelAppNumber = new List<int>();
-        private static List<string> wheelTitles = new List<string>();
-        private static List<string> wheelDescriptions = new List<string>();
-        private static List<Image> wheelImages = new List<Image>();
-        private static List<string> wheelExe = new List<string>();
-        private static List<string> imageList = new List<string>();
-        private static List<string> exeList = new List<string>();
-        private static List<Point> positions = new List<Point>();
-        private static readonly string gamesPath = Path.Combine(System.IO.Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location), "Games");
-        private static readonly string execPath = System.IO.Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location);
-        // Play a WAV file
-        SoundPlayer player = new SoundPlayer(Path.Combine(execPath, "rotate.wav"));
-        private bool rescue_mode_f_pressed = false;
-        public MainWindow()
+        private void BuildScene()
         {
-            InitializeComponent();
-            // Set the window position to (0, 0)
-            this.WindowStartupLocation = WindowStartupLocation.Manual;
-            LoadConfig();
-            PlayBGM();
-            PlayVideo();
-            // Start video playback when the window is loaded
-            this.Loaded += (s, e) =>
+            _mainGrid = new Grid { Background = Brushes.Black };
+            Content = _mainGrid;
+
+            _sceneCanvas = new Canvas
             {
-                videoPlayer.Play();
-                if (System.Windows.Forms.Screen.PrimaryScreen.Bounds.Width > System.Windows.Forms.Screen.PrimaryScreen.Bounds.Height)
-                {
-                    InitializeWheel(-360);
-                    Canvas.SetTop(overlay, 273);
-                    this.Top = 0;
-                }
-                else
-                {
-                    InitializeWheel(0);
-                }
-            };
-        }
-        static int screenWidth = 1080; // Full screen width
-        static int screenHeight = 1600; // Full screen height
-        public static Image overlay;
-        private void PlayBGM()
-        {
-            // Create a MediaElement programmatically
-            bgm = new System.Windows.Controls.MediaElement
-            {
-                LoadedBehavior = System.Windows.Controls.MediaState.Manual, // Don't auto-play
-                UnloadedBehavior = System.Windows.Controls.MediaState.Manual, // Don't auto-stop
-                Volume = 0.5,  // Adjust volume as needed
-                IsMuted = false
+                Width = WaccaBackground.DesignW,
+                Height = WaccaBackground.DesignH,
+                Background = Brushes.Transparent
             };
 
-            // Set the source to your MP3 file
-            if (File.Exists(Path.Combine(execPath, "bgm.flac")))
+            var box = new Viewbox
             {
-                bgm.Source = new Uri(Path.Combine(execPath, "bgm.flac"));
-            }
-            else if (File.Exists(Path.Combine(execPath, "bgm.mp3")))
-            {
-                bgm.Source = new Uri(Path.Combine(execPath, "bgm.mp3"));
-            }
-            else if (File.Exists(Path.Combine(execPath, "bgm.wav")))
-            {
-                bgm.Source = new Uri(Path.Combine(execPath, "bgm.wav"));
-            }
-            else if (File.Exists(Path.Combine(execPath, "bgm.aac")))
-            {
-                bgm.Source = new Uri(Path.Combine(execPath, "bgm.aac"));
-            }
-            else if (File.Exists(Path.Combine(execPath, "bgm.ogg")))
-            {
-                bgm.Source = new Uri(Path.Combine(execPath, "bgm.ogg"));
-            }
-            else if (File.Exists(Path.Combine(execPath, "bgm.opus")))
-            {
-                bgm.Source = new Uri(Path.Combine(execPath, "bgm.opus"));
-            }
-            else
-            {
-                Console.WriteLine("bgm.flac not found\nbgm.mp3 not found\nbgm.wav not found\nbgm.aac not found\nbgm.ogg not found\nbgm.opus not found\nplease add at least one bgm\n");
-            }
-
-            // Set MediaElement to loop indefinitely
-            bgm.MediaEnded += (sender, e) =>
-            {
-                bgm.Position = TimeSpan.Zero; // Rewind the track to start
-                bgm.Play(); // Restart the playback
-            };
-
-            // Play the media file
-            bgm.Play();
-        }
-        private void PlayVideo()
-        {
-            // Set up the window
-            this.Width = screenWidth;
-            this.Height = screenHeight;
-            this.WindowStyle = WindowStyle.None; // No borders
-            this.ResizeMode = ResizeMode.NoResize; // Fixed size
-            this.Topmost = true; // Always on top
-            this.Background = Brushes.Black; // Background for video display
-
-            // Create a Grid to layer elements
-            var mainGrid = new Grid();
-            this.Content = mainGrid;
-
-            videoPlayer = new MediaElement
-            {
-                Width = screenWidth,
-                Height = screenHeight,
-                LoadedBehavior = MediaState.Manual,
-                UnloadedBehavior = MediaState.Close,
                 Stretch = Stretch.Uniform,
-                Source = new Uri(Path.Combine(execPath, "background.mp4")),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = _sceneCanvas
+            };
+            _mainGrid.Children.Add(box);
+
+            _background = new WaccaBackground();
+            Panel.SetZIndex(_background, 0);
+            _sceneCanvas.Children.Add(_background);
+
+            _wheelClipLayer = new Canvas { Width = WaccaBackground.DesignW, Height = WaccaBackground.DesignH };
+            var innerClip = new EllipseGeometry(
+                new Point(WaccaBackground.CenterX, WaccaBackground.CenterY),
+                WaccaBackground.InnerClipRadius - 1.0,
+                WaccaBackground.InnerClipRadius - 1.0);
+            innerClip.Freeze();
+            _wheelClipLayer.Clip = innerClip;
+            Panel.SetZIndex(_wheelClipLayer, 20);
+            _sceneCanvas.Children.Add(_wheelClipLayer);
+
+            _miniLayer = new Canvas { Width = WaccaBackground.DesignW, Height = WaccaBackground.DesignH };
+            _thumbLayer = new Canvas { Width = WaccaBackground.DesignW, Height = WaccaBackground.DesignH };
+            _wheelClipLayer.Children.Add(_miniLayer);
+            _wheelClipLayer.Children.Add(_thumbLayer);
+
+            BuildMiniStrip();
+            BuildMainWheelSlots();
+            BuildChevronButtons();
+            BuildNameplates();
+            BuildLaunchHitbox();
+            BuildSwitchButton();
+            BuildEmptyOverlay();
+        }
+
+        private void BuildMiniStrip()
+        {
+            double[] sizes = { 36, 42, 46, 56, 46, 42, 36 };
+            double[] xs = { 334, 382, 436, 500, 564, 618, 666 };
+            double[] ys = { 329, 322, 317, 314, 317, 322, 329 };
+            double[] ops = { 0.65, 0.82, 0.94, 1.00, 0.94, 0.82, 0.65 };
+
+            for (int i = 0; i < 7; i++)
+            {
+                int offset = i - 3;
+                double s = sizes[i];
+                bool isCenter = (offset == 0);
+
+                var img = new Image { Stretch = Stretch.Uniform, SnapsToDevicePixels = true };
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+
+                var frame = new Border
+                {
+                    Width = s,
+                    Height = s,
+                    CornerRadius = new CornerRadius(3),
+                    Background = FreezeBrush(Color.FromRgb(0x10, 0x10, 0x26)),
+                    BorderThickness = new Thickness(isCenter ? 3.0 : 1.5),
+                    BorderBrush = FreezeBrush(isCenter ? GamesAccent : Color.FromArgb(0xB0, 0xCF, 0xDC, 0xFF)),
+                    Opacity = ops[i],
+                    Child = img,
+                    Cursor = Cursors.Hand
+                };
+                Place(frame, xs[i] - s / 2.0, ys[i] - s / 2.0);
+                Panel.SetZIndex(frame, isCenter ? 10 : (5 - Math.Abs(offset)));
+
+                int captured = offset;
+                frame.MouseLeftButtonUp += (s2, e2) =>
+                {
+                    if (_catalog.Count == 0) return;
+                    if (captured == 0) Launch();
+                    else RotateWheel(captured);
+                };
+
+                _miniLayer.Children.Add(frame);
+                _miniSlots[i] = new MiniSlot { Frame = frame, Img = img };
+            }
+        }
+
+        private void BuildMainWheelSlots()
+        {
+            for (int i = 0; i < 7; i++)
+            {
+                int offset = i - 3;
+                bool isCenter = (offset == 0);
+
+                var img = new Image { Stretch = Stretch.Uniform, SnapsToDevicePixels = true };
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+
+                var innerTrim = new Border
+                {
+                    CornerRadius = new CornerRadius(2),
+                    BorderThickness = new Thickness(isCenter ? 3.0 : 1.5),
+                    BorderBrush = FreezeBrush(isCenter ? Colors.White : Color.FromArgb(0x90, 0xA8, 0xB8, 0xE6)),
+                    Background = FreezeBrush(Color.FromRgb(0x0B, 0x0A, 0x1C)),
+                    Child = img
+                };
+
+                var outer = new Border
+                {
+                    Width = BaseThumbSize,
+                    Height = BaseThumbSize,
+                    CornerRadius = new CornerRadius(5),
+                    BorderThickness = new Thickness(isCenter ? 5.0 : 3.0),
+                    BorderBrush = FreezeBrush(isCenter ? GamesAccent : Color.FromArgb(0xD0, 0x56, 0x62, 0x86)),
+                    Background = FreezeBrush(Color.FromRgb(0x16, 0x14, 0x2C)),
+                    Child = innerTrim,
+                    RenderTransformOrigin = new Point(0.5, 0.5),
+                    Cursor = Cursors.Hand
+                };
+
+                var scale = new ScaleTransform(SlotScale[i], SlotScale[i]);
+                var translate = new TranslateTransform(SlotX[i] - BaseThumbSize / 2.0, WheelY - BaseThumbSize / 2.0);
+                var group = new TransformGroup();
+                group.Children.Add(scale);
+                group.Children.Add(translate);
+
+                outer.RenderTransform = group;
+                outer.Opacity = SlotOpacity[i];
+                Panel.SetZIndex(outer, SlotZ[i]);
+
+                int captured = offset;
+                outer.MouseLeftButtonUp += (s2, e2) =>
+                {
+                    if (_catalog.Count == 0) return;
+                    if (captured == 0) Launch();
+                    else RotateWheel(captured > 0 ? 1 : -1);
+                };
+
+                _thumbLayer.Children.Add(outer);
+                _slots[i] = new WheelSlot
+                {
+                    Root = outer,
+                    OuterBorder = outer,
+                    Img = img,
+                    Translate = translate,
+                    Scale = scale
+                };
+            }
+        }
+
+        private void BuildChevronButtons()
+        {
+            BuildChevron(356, WheelY, false, RotateLeft);
+            BuildChevron(644, WheelY, true, RotateRight);
+        }
+
+        private void BuildChevron(double cx, double cy, bool right, Action onClick)
+        {
+            var hit = new Border { Width = 42, Height = 64, Background = Brushes.Transparent, Cursor = Cursors.Hand };
+            var c = new Canvas { Width = 42, Height = 64, IsHitTestVisible = false };
+            double d = right ? 1.0 : -1.0;
+
+            c.Children.Add(new Polygon
+            {
+                Points = new PointCollection { new Point(21 + d * 11, 32), new Point(21 - d * 9, 14), new Point(21 - d * 9, 50) },
+                Fill = FreezeBrush(Color.FromArgb(0xB0, 0x06, 0x04, 0x16)),
+                RenderTransform = new TranslateTransform(0, 2)
+            });
+            c.Children.Add(new Polygon
+            {
+                Points = new PointCollection { new Point(21 + d * 11, 32), new Point(21 - d * 9, 14), new Point(21 - d * 9, 50) },
+                Fill = FreezeBrush(Colors.White),
+                Stroke = FreezeBrush(Color.FromArgb(0xD0, 0x20, 0x26, 0x50)),
+                StrokeThickness = 2.0
+            });
+            hit.Child = c;
+            hit.MouseLeftButtonUp += (s, e) => { if (onClick != null) onClick(); };
+            Place(hit, cx - 21, cy - 32);
+            Panel.SetZIndex(hit, 42);
+            _sceneCanvas.Children.Add(hit);
+        }
+
+        private void BuildNameplates()
+        {
+            CreateNameplate(246, 600, 184, 46, 15, 11.5, out _leftPlateAccent, out _leftTitle, out _leftDesc, false);
+            CreateNameplate(500, 636, 316, 62, 22, 14.5, out _centerPlateAccent, out _centerTitle, out _centerDesc, true);
+            CreateNameplate(754, 600, 184, 46, 15, 11.5, out _rightPlateAccent, out _rightTitle, out _rightDesc, false);
+        }
+
+        private void CreateNameplate(double centerX, double topY, double w, double h,
+                                     double titleSize, double descSize,
+                                     out Border accentBar, out TextBlock titleTb, out TextBlock descTb,
+                                     bool isCenter)
+        {
+            var card = new Border
+            {
+                Width = w,
+                Height = h,
+                CornerRadius = new CornerRadius(isCenter ? 6 : 4),
+                Background = FreezeBrush(Color.FromArgb(0xD8, 0x0B, 0x0D, 0x24)),
+                BorderThickness = new Thickness(isCenter ? 1.8 : 1.0),
+                BorderBrush = FreezeBrush(isCenter
+                    ? Color.FromArgb(0xD0, 0xE8, 0xF4, 0xFF)
+                    : Color.FromArgb(0x70, 0x8A, 0x9C, 0xCC)),
+                IsHitTestVisible = false
+            };
+
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(isCenter ? 7 : 5) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            accentBar = new Border
+            {
+                Background = FreezeBrush(GamesAccent),
+                CornerRadius = new CornerRadius(isCenter ? 4 : 2, 0, 0, isCenter ? 4 : 2)
+            };
+            Grid.SetColumn(accentBar, 0);
+            grid.Children.Add(accentBar);
+
+            var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 2, 8, 2) };
+            var ff = new FontFamily(ParamStoredInRam.FontFamily);
+
+            titleTb = new TextBlock
+            {
+                Text = "",
+                FontSize = titleSize,
+                FontWeight = FontWeights.Bold,
+                FontFamily = ff,
+                Foreground = _titleBrush,
+                TextAlignment = isCenter ? TextAlignment.Center : TextAlignment.Left,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            descTb = new TextBlock
+            {
+                Text = "",
+                FontSize = descSize,
+                FontFamily = ff,
+                Foreground = _descBrush,
+                TextAlignment = isCenter ? TextAlignment.Center : TextAlignment.Left,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            stack.Children.Add(titleTb);
+            stack.Children.Add(descTb);
+            Grid.SetColumn(stack, 1);
+            grid.Children.Add(stack);
+
+            card.Child = grid;
+            Place(card, centerX - w / 2.0, topY);
+            Panel.SetZIndex(card, isCenter ? 48 : 45);
+            _sceneCanvas.Children.Add(card);
+        }
+
+        private void BuildLaunchHitbox()
+        {
+            var hit = new Border
+            {
+                Width = 188,
+                Height = 68,
+                CornerRadius = new CornerRadius(34),
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand
+            };
+            hit.MouseLeftButtonUp += (s, e) => Launch();
+            Place(hit, WaccaBackground.CenterX - 94, 828);
+            Panel.SetZIndex(hit, 60);
+            _sceneCanvas.Children.Add(hit);
+        }
+
+        /// <summary>
+        /// Switch haut-droite (strictement à l'intérieur de l'anneau néon) :
+        ///   - Par défaut (dossier "Games") : affiche "Wacca"
+        ///   - Après clic (dossier "Wacca") : affiche "Other Games"
+        /// </summary>
+        private void BuildSwitchButton()
+        {
+            _switchText = new TextBlock
+            {
+                Text = "Wacca",
+                FontSize = 18,
+                FontWeight = FontWeights.Bold,
+                Foreground = FreezeBrush(Colors.White),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false
             };
-            videoPlayer.MediaEnded += (s, e) =>
-            {
-                videoPlayer.Position = TimeSpan.Zero;
-                videoPlayer.Play();
-            };
-            mainGrid.Children.Add(videoPlayer);
 
-            // Add Canvas for images
-            myCanvas = new Canvas
+            _switchButton = new Border
             {
-                Width = screenWidth,
-                Height = screenHeight,
-                Background = Brushes.Transparent // Ensure transparency
+                Width = 174,
+                Height = 42,
+                CornerRadius = new CornerRadius(21),
+                Background = FreezeBrush(Color.FromArgb(0xDC, 0x0F, 0x18, 0x3A)),
+                BorderBrush = FreezeBrush(CyanAccent),
+                BorderThickness = new Thickness(2.2),
+                Child = _switchText,
+                Cursor = Cursors.Hand
             };
-            mainGrid.Children.Add(myCanvas);
+
+            _switchButton.MouseLeftButtonUp += (s, e) => ToggleGameFolder();
+            _switchButton.MouseEnter += (s, e) =>
+            {
+                _switchButton.Background = FreezeBrush(_isWaccaMode
+                    ? Color.FromArgb(0xEE, 0x4A, 0x12, 0x38)
+                    : Color.FromArgb(0xEE, 0x16, 0x32, 0x5C));
+            };
+            _switchButton.MouseLeave += (s, e) => UpdateSwitchVisual();
+
+            Place(_switchButton, 650, 218);
+            Panel.SetZIndex(_switchButton, 120);
+            _sceneCanvas.Children.Add(_switchButton);
         }
-        // native .net library supported images
-        static readonly string[] imageExtensions = { ".bmp", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".tif", ".tiff" };
-        static readonly string[] gameExtensions = { ".bat", ".exe", ".vbs", ".ahk", ".lnk" };
-        TextBlock RightTitle;
-        TextBlock RightDesc;
-        TextBlock centerTitle;
-        TextBlock centerDesc;
-        TextBlock LeftTitle;
-        TextBlock LeftDesc;
-        private void InitializeWheel(int offset)
+
+        private void UpdateSwitchVisual()
         {
-            int imgRadius = 192;
-
-            myCanvas.Children.Clear();
-            wheelImages.Clear();
-            positions.Clear();
-            wheelExe.Clear();
-            wheelDescriptions.Clear();
-            wheelTitles.Clear();
-            wheelAppNumber.Clear();
-
-            // Define positions for the images
-            positions.Add(new Point(-3000, 2840 + offset)); // Outside Left 2
-            positions.Add(new Point(-200, 740 + offset)); // Outside Left 1
-            positions.Add(new Point(16, 708 + offset)); // Left
-            positions.Add(new Point(278 - 96, 675 + offset)); // Middle-left
-            positions.Add(new Point(540 - 128, 675 + offset)); // Center
-            positions.Add(new Point(704, 675 + offset)); // Middle-right
-            positions.Add(new Point(868, 708 + offset)); // Right
-            positions.Add(new Point(1080, 740 + offset)); // Outside Right 1
-            positions.Add(new Point(3000, 2840 + offset)); // Outside Right 2
-
-            // Create and add images to the canvas
-            int i = 0;
-            foreach (var pos in positions)
+            if (_switchButton == null || _switchText == null) return;
+            if (_isWaccaMode)
             {
-                i++;
-                if (i == 5)
-                    imgRadius = 256;
-                else
-                    imgRadius = 192;
-                var img = new Image
-                {
-                    Source = null, //new BitmapImage(new Uri("C:\\Hatsune-Miku\\ico\\TransparentWacca.ico")),
-                    Width = imgRadius,
-                    Height = imgRadius
-                };
-
-                Canvas.SetLeft(img, pos.X);
-                Canvas.SetTop(img, pos.Y);
-                if (i == 6)
-                {
-                    Panel.SetZIndex(img, 50);  // higher value than images
-                }
-                myCanvas.Children.Add(img);
-                wheelImages.Add(img);
+                _switchText.Text = "Other Games";
+                _switchButton.BorderBrush = FreezeBrush(WaccaAccent);
+                _switchButton.Background = FreezeBrush(Color.FromArgb(0xDC, 0x2C, 0x0A, 0x28));
             }
-            overlay = new Image
+            else
             {
-                Source = new BitmapImage(new Uri(Path.Combine(System.IO.Path.GetDirectoryName
-                (System.Reflection.Assembly.GetExecutingAssembly().Location), "overlay.png"))),
-                Width = 746,
-                Height = 319
+                _switchText.Text = "Wacca";
+                _switchButton.BorderBrush = FreezeBrush(CyanAccent);
+                _switchButton.Background = FreezeBrush(Color.FromArgb(0xDC, 0x0F, 0x18, 0x3A));
+            }
+        }
+
+        private void BuildEmptyOverlay()
+        {
+            _emptyText = new TextBlock
+            {
+                Text = "",
+                FontSize = 20,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = FreezeBrush(Color.FromRgb(0xDF, 0xE8, 0xFF)),
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(18)
             };
-
-            Canvas.SetLeft(overlay, 166);
-            Canvas.SetTop(overlay, 632);
-            myCanvas.Children.Add(overlay);
-            // Bring the image to the front by setting a high ZIndex
-            Panel.SetZIndex(overlay, 52);  // higher value than images
-            int j = 0;
-            if (!System.IO.Directory.Exists(gamesPath))
+            _emptyOverlay = new Border
             {
-                Console.WriteLine($"no file in {gamesPath}");
-                System.IO.Directory.CreateDirectory(gamesPath);
-            }
-            foreach (string f in System.IO.Directory.EnumerateFiles(gamesPath))  // this checks all files in the game folder
+                Width = 420,
+                Height = 140,
+                CornerRadius = new CornerRadius(12),
+                Background = FreezeBrush(Color.FromArgb(0xE0, 0x0C, 0x0A, 0x22)),
+                BorderBrush = FreezeBrush(WaccaAccent),
+                BorderThickness = new Thickness(2.0),
+                Child = _emptyText,
+                Visibility = Visibility.Collapsed
+            };
+            Place(_emptyOverlay, WaccaBackground.CenterX - 210, WheelY - 70);
+            Panel.SetZIndex(_emptyOverlay, 55);
+            _sceneCanvas.Children.Add(_emptyOverlay);
+        }
+
+        public void ToggleGameFolder()
+        {
+            PlayRotateSfx();
+            LoadFolder(!_isWaccaMode);
+        }
+
+        private void LoadFolder(bool waccaMode)
+        {
+            _isWaccaMode = waccaMode;
+            string folder = waccaMode ? waccaPath : gamesPath;
+            var entriesDict = waccaMode ? ParamStoredInRam.WaccaEntries : ParamStoredInRam.GamesEntries;
+
+            if (!Directory.Exists(folder))
+                Directory.CreateDirectory(folder);
+
+            _catalog.Clear();
+            wheelAppNumber.Clear();
+            ParamStoredInRam.FileNames.Clear();
+            ParamStoredInRam.Titles.Clear();
+            ParamStoredInRam.Descriptions.Clear();
+            ParamStoredInRam.AppNumber.Clear();
+
+            var seenExeKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool configDirty = false;
+
+            var files = Directory.EnumerateFiles(folder)
+                .OrderBy(f => System.IO.Path.GetFileName(f), StringComparer.OrdinalIgnoreCase);
+
+            foreach (string f in files)
             {
                 if (!imageExtensions.Any(ext => f.EndsWith(ext, StringComparison.OrdinalIgnoreCase)))
                     continue;
-                string fileWithoutExtension = Path.Combine(Path.GetDirectoryName(f), Path.GetFileNameWithoutExtension(f));
+
+                string dir = System.IO.Path.GetDirectoryName(f);
+                string baseName = System.IO.Path.GetFileNameWithoutExtension(f);
+                string fileNoExt = System.IO.Path.Combine(dir, baseName);
+
                 string executableFile = gameExtensions
-                                        .Select(ext => fileWithoutExtension + ext)
-                                        .FirstOrDefault(File.Exists);
+                    .Select(ext => fileNoExt + ext)
+                    .FirstOrDefault(File.Exists);
+                if (executableFile == null) continue;
 
-                if (executableFile == null)
-                    continue;
-                Console.WriteLine($"Adding: {executableFile}");
+                string key = System.IO.Path.GetFileName(executableFile);
+                if (!seenExeKeys.Add(key)) continue;
 
-                int index = ParamStoredInRam.FileNames.IndexOf(Path.GetFileName(executableFile));
-                if (index != -1)  // check if it is in the json
+                GameEntry meta;
+                if (!entriesDict.TryGetValue(key, out meta) || meta == null)
                 {
-                    imageList[index] = f;  // add it to the wheel
-                    exeList[index] = executableFile; // add it to the wheel
-
-                    if (j < wheelImages.Count)  // max size is 9
-                    {
-                        wheelImages[j].Source = new BitmapImage(new Uri(f));
-                        wheelExe.Add(executableFile);
-                        wheelTitles.Add(ParamStoredInRam.Titles[index]);
-                        wheelDescriptions.Add(ParamStoredInRam.Descriptions[index]);
-                        wheelAppNumber.Add(ParamStoredInRam.AppNumber[index]);
-                    }
-                    j++;
-                    continue;
+                    meta = new GameEntry { Title = baseName, Description = "", AppNumber = 1 };
+                    entriesDict[key] = meta;
+                    configDirty = true;
                 }
-                // add it to the ram, it'll then be added to the json after this func
-                /////////********** THIS IS WHERE EACH GAME IS BEING ADDED IN RAM AS AN ENTRY ***********/////////////
 
-                //add entry to the json
-                ParamStoredInRam.FileNames.Add(Path.GetFileName(executableFile).ToString());
-                ParamStoredInRam.Titles.Add(Path.GetFileNameWithoutExtension(executableFile));
-                ParamStoredInRam.Descriptions.Add("");
-                ParamStoredInRam.AppNumber.Add(1);
-
-                imageList.Add(f);  // add it to the wheel
-                exeList.Add(executableFile); // add it to the wheel
-                if (j < wheelImages.Count)  // max size is 9
+                var item = new CatalogItem
                 {
-                    wheelImages[j].Source = new BitmapImage(new Uri(f));
-                    wheelExe.Add(executableFile);
-                    wheelTitles.Add(ParamStoredInRam.Titles[j]);
-                    wheelDescriptions.Add(ParamStoredInRam.Descriptions[j]);
-                    wheelAppNumber.Add(ParamStoredInRam.AppNumber[j]);
-                }
-                j++;
+                    FileKey = key,
+                    ExePath = executableFile,
+                    ImagePath = f,
+                    Title = string.IsNullOrEmpty(meta.Title) ? baseName : meta.Title,
+                    Description = meta.Description ?? "",
+                    AppNumber = meta.AppNumber,
+                    Thumbnail = LoadFrozenThumbnail(f)
+                };
+
+                _catalog.Add(item);
+                wheelAppNumber.Add(item.AppNumber);
+                ParamStoredInRam.FileNames.Add(item.FileKey);
+                ParamStoredInRam.Titles.Add(item.Title);
+                ParamStoredInRam.Descriptions.Add(item.Description);
+                ParamStoredInRam.AppNumber.Add(item.AppNumber);
             }
-            if (j <= wheelImages.Count && j > 0)  // if there's less than 9 games in the wheel of 9 elements
+
+            if (configDirty) SaveConfig();
+
+            _catalogIndex = 0;
+            current = 0;
+
+            Color themeAccent = _isWaccaMode ? WaccaAccent : GamesAccent;
+            _background.SetAccent(themeAccent);
+            _background.SetStampColor(_isWaccaMode ? CyanAccent : WaccaAccent);
+            var accentBrush = FreezeBrush(themeAccent);
+            _slots[3].OuterBorder.BorderBrush = accentBrush;
+            _miniSlots[3].Frame.BorderBrush = accentBrush;
+            _leftPlateAccent.Background = accentBrush;
+            _centerPlateAccent.Background = accentBrush;
+            _rightPlateAccent.Background = accentBrush;
+            UpdateSwitchVisual();
+
+            if (_catalog.Count == 0)
             {
-                while (j < wheelImages.Count)
-                {
-                    for (int k = 0; k < imageList.Count && j < wheelImages.Count; k++, j++)
-                    {
-                        if (ParamStoredInRam.Titles.Count <= j)
-                        {
-                            ParamStoredInRam.Titles.Add(ParamStoredInRam.Titles[k]);
-                            ParamStoredInRam.Descriptions.Add(ParamStoredInRam.Descriptions[k]);
-                            ParamStoredInRam.AppNumber.Add(ParamStoredInRam.AppNumber[k]);
-                        }
-                        wheelImages[j].Source = new BitmapImage(new Uri(imageList[k]));
-                        wheelExe.Add(wheelExe[k]);
-                        wheelTitles.Add(wheelTitles[k]);
-                        wheelDescriptions.Add(wheelDescriptions[k]);
-                        wheelAppNumber.Add(wheelAppNumber[k]);
-                    }
-                }
+                _wheelClipLayer.Visibility = Visibility.Hidden;
+                _emptyText.Text = string.Format(
+                    "Aucun jeu trouvé dans le dossier \"{0}\".\nAjoutez une image + un exécutable (.exe, .bat, .lnk, .ahk, .vbs) du même nom.",
+                    CurrentFolderName);
+                _emptyOverlay.Visibility = Visibility.Visible;
+                _leftTitle.Text = _leftDesc.Text = "";
+                _centerTitle.Text = _centerDesc.Text = "";
+                _rightTitle.Text = _rightDesc.Text = "";
+                _background.SetMarquee("Dossier " + CurrentFolderName + " vide");
+                return;
             }
-            byte[] rgbTitle = ParamStoredInRam.TitleWaccaColor.ToRGB();
-            byte[] rgbDesc = ParamStoredInRam.DescriptionWaccaColor.ToRGB();
-            SolidColorBrush brushTitle = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, rgbTitle[0], rgbTitle[1], rgbTitle[2]));
-            SolidColorBrush brushDesc = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, rgbDesc[0], rgbDesc[1], rgbDesc[2]));
-            InitializeText(ref LeftTitle, ref brushTitle, "", 180, 899 + offset, 200, 20, 18);
-            InitializeText(ref LeftDesc, ref brushDesc, "", 180, 923 + offset, 200, 20, 18);
-            InitializeText(ref centerTitle, ref brushTitle, "", 365, 1060 + offset, 300, 30, 25);
-            InitializeText(ref centerDesc, ref brushDesc, "", 365, 1096 + offset, 300, 30, 25);
-            InitializeText(ref RightTitle, ref brushTitle, "", 704, 899 + offset, 200, 20, 18);
-            InitializeText(ref RightDesc, ref brushDesc, "", 704, 923 + offset, 200, 20, 18);
-            RotateWheel(1); // Rotate clockwise
-            prevent_execution = false;
-            RotateWheel(1); // Rotate clockwise
-            prevent_execution = false;
-            RotateWheel(1); // Rotate clockwise
-            prevent_execution = false;
-            RotateWheel(1); // Rotate clockwise
-            prevent_execution = false;
-            RotateWheel(1); // Rotate clockwise
-            prevent_execution = false;
-            RotateWheel(1); // Rotate clockwise
-            prevent_execution = false;
-            SaveConfig();
-            InitWheelMenu();
+
+            _emptyOverlay.Visibility = Visibility.Collapsed;
+            _wheelClipLayer.Visibility = Visibility.Visible;
+            RefreshWheelVisuals(0, false);
         }
-        public static WaccaWedgeMenu wheel;
-        private static int currentMode = -1;
-        private void InitWheelMenu()
-        {
-            if (wheel != null) return;
-            wheel = new WaccaWedgeMenu();
-            Panel.SetZIndex(wheel, 999);                 // au-dessus de TOUT (le noir masque la roue de jeu)
-            (this.Content as Grid).Children.Add(wheel);  // un GRID, pas un Canvas → le noir remplit la fenêtre
 
-            wheel.Confirmed += idx =>
+        private static BitmapSource LoadFrozenThumbnail(string path)
+        {
+            try
             {
-                int realValue = WaccaMenuData.Apply(currentMode, idx);
-                ApplyArrowModeValue(currentMode, realValue);   // pousse vers volume/LAG_DELAY/animIndex...
-                wheel.Hide();
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.UriSource = new Uri(path, UriKind.Absolute);
+                bmp.DecodePixelWidth = 300;
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.EndInit();
+                bmp.Freeze();
+                return bmp;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("Erreur miniature '" + path + "' : " + ex.Message);
+                return null;
+            }
+        }
+
+        private void RotateWheel(int direction)
+        {
+            if (_catalog.Count == 0 || direction == 0 || _isRotating)
+                return;
+
+            _isRotating = true;
+            _catalogIndex = Mod(_catalogIndex + direction, _catalog.Count);
+            current = _catalogIndex;
+
+            RefreshWheelVisuals(direction > 0 ? 1 : -1, true);
+            Task.Delay(110).ContinueWith(t => Dispatcher.BeginInvoke(new Action(() => _isRotating = false)));
+        }
+
+        private void RefreshWheelVisuals(int animDirection, bool animate)
+        {
+            int count = _catalog.Count;
+            if (count == 0) return;
+
+            var dur = new Duration(TimeSpan.FromMilliseconds(125));
+            var easing = new CubicEase { EasingMode = EasingMode.EaseOut };
+
+            for (int i = 0; i < 7; i++)
+            {
+                var item = _catalog[Mod(_catalogIndex + (i - 3), count)];
+                _slots[i].Img.Source = item.Thumbnail;
+                _miniSlots[i].Img.Source = item.Thumbnail;
+
+                double targetX = SlotX[i] - BaseThumbSize / 2.0;
+                double targetScale = SlotScale[i];
+                double targetOpacity = SlotOpacity[i];
+
+                if (animate && animDirection != 0)
+                {
+                    int fromIdx = Clamp(i + animDirection, 0, 6);
+                    _slots[i].Translate.BeginAnimation(TranslateTransform.XProperty,
+                        new DoubleAnimation(SlotX[fromIdx] - BaseThumbSize / 2.0, targetX, dur) { EasingFunction = easing });
+                    _slots[i].Scale.BeginAnimation(ScaleTransform.ScaleXProperty,
+                        new DoubleAnimation(SlotScale[fromIdx], targetScale, dur) { EasingFunction = easing });
+                    _slots[i].Scale.BeginAnimation(ScaleTransform.ScaleYProperty,
+                        new DoubleAnimation(SlotScale[fromIdx], targetScale, dur) { EasingFunction = easing });
+                    _slots[i].Root.BeginAnimation(UIElement.OpacityProperty,
+                        new DoubleAnimation(SlotOpacity[fromIdx], targetOpacity, dur) { EasingFunction = easing });
+                }
+                else
+                {
+                    _slots[i].Translate.BeginAnimation(TranslateTransform.XProperty, null);
+                    _slots[i].Scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                    _slots[i].Scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                    _slots[i].Root.BeginAnimation(UIElement.OpacityProperty, null);
+                    _slots[i].Translate.X = targetX;
+                    _slots[i].Scale.ScaleX = targetScale;
+                    _slots[i].Scale.ScaleY = targetScale;
+                    _slots[i].Root.Opacity = targetOpacity;
+                }
+            }
+
+            var leftItem = _catalog[Mod(_catalogIndex - 1, count)];
+            var centerItem = _catalog[_catalogIndex];
+            var rightItem = _catalog[Mod(_catalogIndex + 1, count)];
+
+            _leftTitle.Text = leftItem.Title;
+            _leftDesc.Text = leftItem.Description;
+            _centerTitle.Text = centerItem.Title;
+            _centerDesc.Text = centerItem.Description;
+            _rightTitle.Text = rightItem.Title;
+            _rightDesc.Text = rightItem.Description;
+
+            string marquee = string.IsNullOrWhiteSpace(centerItem.Description)
+                ? string.Format("[{0}]  {1}", CurrentFolderName, centerItem.Title)
+                : string.Format("[{0}]  {1}  —  {2}", CurrentFolderName, centerItem.Title, centerItem.Description);
+            _background.SetMarquee(marquee);
+        }
+
+        private void InitRotateSound()
+        {
+            string wavPath = System.IO.Path.Combine(execPath, "rotate.wav");
+            if (File.Exists(wavPath))
+            {
+                try
+                {
+                    _rotatePlayer = new SoundPlayer(wavPath);
+                    _rotatePlayer.LoadAsync();
+                    _hasRotateSound = true;
+                }
+                catch { }
+            }
+        }
+
+        private void PlayRotateSfx()
+        {
+            if (!_hasRotateSound || _rotatePlayer == null) return;
+            try { _rotatePlayer.Play(); } catch { }
+        }
+
+        private void BuildBGM()
+        {
+            _bgm = new MediaElement
+            {
+                LoadedBehavior = MediaState.Manual,
+                UnloadedBehavior = MediaState.Close,
+                Volume = 0.5,
+                Width = 0,
+                Height = 0,
+                Visibility = Visibility.Collapsed
             };
-            wheel.Cancelled += () => wheel.Hide();
-            wheel.DefaultRequested += () => { /* recharge la valeur par défaut du mode si tu veux */ };
-        }
-        public void OpenArrowMode(int arrowMode, int currentValue)
-        {
-            currentMode = arrowMode;
-            wheel.ConfigureFromSpec(WaccaMenuData.Build(arrowMode, currentValue));
-            wheel.Show();
-        }
-        private void ApplyArrowModeValue(int mode, int v)
-        {
-            switch (mode)
+            string[] exts = { "bgm.flac", "bgm.mp3", "bgm.wav", "bgm.aac", "bgm.ogg", "bgm.opus" };
+            string found = exts.Select(name => System.IO.Path.Combine(execPath, name)).FirstOrDefault(File.Exists);
+            if (found != null)
             {
-                case 0: /* current = v; lance waccaCircleApps[v] */ break;
-                case 1: /* WaccaColorStorage.animIndex = (sbyte)v; WaccaTable.UpdateMyAnimBasedOnList(); */ break;
-                case 2: /* volume = (byte)v; lance ahk/VolSet.ahk avec v */ break;
-                case 3: /* LAG_DELAY = v; */ break;
-                case 4: /* brightness = v; */ break;
-                case 6: /* v==0 -> Enter.ahk, v==1 -> Escape.ahk */ break;
-                case 7: /* v==0 -> bouton vJoy 14, v==1 -> 15 */ break;
-                case 8: /* intervalSet = (sbyte)v; */ break;
+                _bgm.Source = new Uri(found, UriKind.Absolute);
+                _bgm.MediaEnded += (s, e) =>
+                {
+                    if (!_isClosing)
+                    {
+                        _bgm.Position = TimeSpan.Zero;
+                        _bgm.Play();
+                    }
+                };
             }
+            _mainGrid.Children.Add(_bgm);
         }
+
+        private async Task FadeOutAndStopAsync(int durationMs = 600)
+        {
+            if (_bgm == null || _bgm.Source == null) return;
+            try
+            {
+                double startVol = _bgm.Volume;
+                const int steps = 15;
+                int stepMs = Math.Max(10, durationMs / steps);
+                for (int i = 1; i <= steps; i++)
+                {
+                    _bgm.Volume = Math.Max(0.0, startVol * (1.0 - (double)i / steps));
+                    await Task.Delay(stepMs);
+                }
+                _bgm.Volume = 0.0;
+                _bgm.Stop();
+            }
+            catch { }
+        }
+
+        // ---- Wheel menu bridge (WaccaWedgeMenu) ----
+        private WaccaWedgeMenu _wedgeMenu;
+        private int _arrowMode = 0;
+
+        public bool WheelIsOpen() { return _wedgeMenu != null && _wedgeMenu.IsOpen; }
 
         public void OpenWheel(int mode)
         {
-            if (wheel == null) InitWheelMenu();
-            currentWheelMode = mode;
-            switch (mode)
-            {
-                case 0: // back
-                    if (wheel.IsOpen) wheel.Hide();
-                    return;
-
-                case 1: // left category
-                    wheel.Configure("catégorie", "choisissez une catégorie",
-                        new[] { "Toutes", "Pop", "Anime", "Vocaloid", "Touhou", "Variety", "Favoris" },
-                        0);
-                    break;
-
-                case 2: // + difficulty
-                case 3: // - difficulty
-                    wheel.Configure("difficulté", "réglage de la difficulté",
-                        new[] { "NORMAL", "HARD", "EXPERT", "INFERNO" },
-                        CurrentDifficultyIndex);
-                    wheel.Step(mode == 2 ? +1 : -1);
-                    break;
-
-                case 4: // favourite / sort
-                    wheel.Configure("tri & favoris", "trier la liste",
-                        new[] { "Favori (on/off)", "Titre", "Niveau", "BPM", "Récent" },
-                        0);
-                    break;
-
-                default:
-                    return;
-            }
-            if (mode != 0) wheel.Show();
+            _arrowMode = mode;
+            if (!WaccaMenuData.IsModeImplemented(mode)) return;
+            EnsureWedgeMenu();
+            _wedgeMenu.SetWaccaMode(_isWaccaMode);
+            _wedgeMenu.ConfigureFromSpec(WaccaMenuData.Build(mode, CurrentValueForMode(mode), _intervalSet));
+            _wedgeMenu.Show();
+            if (_background != null) _background.SetArrowsVisible(false);
         }
 
-        public void WheelStep(int dir) { if (wheel != null && wheel.IsOpen) wheel.Step(dir); }
-        public void WheelConfirm() { if (wheel != null && wheel.IsOpen) wheel.RaiseConfirmed(); }
-        public void WheelCancel() { if (wheel != null && wheel.IsOpen) wheel.Hide(); }
-        public bool WheelIsOpen() { return wheel != null && wheel.IsOpen; }
+        public void WheelStep(int dir)
+        {
+            if (_wedgeMenu != null) _wedgeMenu.Step(dir);
+        }
 
-        private int DefaultIndexFor(int mode) { return 0; }
+        public void WheelConfirm()
+        {
+            if (_wedgeMenu == null) return;
+            ApplyWedgeChoice(_wedgeMenu.SelectedIndex);
+            _wedgeMenu.Hide();
+            if (_background != null) _background.SetArrowsVisible(true);
+        }
 
-        private void ApplyWheelChoice(int mode, int index, string item)
+        private void EnsureWedgeMenu()
+        {
+            if (_wedgeMenu != null) return;
+            _wedgeMenu = new WaccaWedgeMenu();
+            _wedgeMenu.Confirmed += idx => { ApplyWedgeChoice(idx); _wedgeMenu.Hide(); if (_background != null) _background.SetArrowsVisible(true); };
+            _wedgeMenu.Cancelled += () => { _wedgeMenu.Hide(); if (_background != null) _background.SetArrowsVisible(true); };
+            _wedgeMenu.DefaultRequested += () => { ApplyWedgeChoice(WaccaMenuData.GetDefaultValue(_arrowMode)); _wedgeMenu.Hide(); if (_background != null) _background.SetArrowsVisible(true); };
+            _wedgeMenu.SourceSwitchRequested += waccaMode => { LoadFolder(waccaMode); };
+            _sceneCanvas.Children.Add(_wedgeMenu);
+            _wedgeMenu.HorizontalAlignment = HorizontalAlignment.Stretch;
+            _wedgeMenu.VerticalAlignment = VerticalAlignment.Stretch;
+            _wedgeMenu.Hide();
+        }
+
+        // ---- Live hardware state (updated by WaccaCircle's input loop) ----
+        public static int LedAnimation = 0;
+        public static int Volume = 100;
+        public static int DelayMs = 10;
+        public static int Brightness = 100;
+        public static int AnimationSpeed = 0;
+        private static int _intervalSet = 5;
+
+        /// <summary>Brightness 0-100 -> the LED "stamp" tint used by the background.</summary>
+        /// <summary>
+        /// Brightness 0-100 scales the current theme accent (Wacca pink / Games lime)
+        /// so the LED "stamp" tint stays consistent with the folder theme.
+        /// </summary>
+        private Color StampColorFor(int brightness)
+        {
+            Color accent = _isWaccaMode ? CyanAccent : WaccaAccent;
+            double k = Clamp(brightness, 0, 100) / 100.0;
+            return Color.FromRgb((byte)(accent.R * k), (byte)(accent.G * k), (byte)(accent.B * k));
+        }
+
+        /// <summary>
+        /// Fire-and-forget an AutoHotKey helper (VolSet.ahk, ...). Silent when the
+        /// script is missing so the UI never throws on machines without AHK.
+        /// </summary>
+        private static void RunAhkHelper(string script, string args = null)
+        {
+            try
+            {
+                string path = System.IO.Path.Combine(WaccaUi.AhkFolder, script);
+                if (!System.IO.File.Exists(path)) return;
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = path,
+                    Arguments = args ?? string.Empty,
+                    UseShellExecute = true,
+                    CreateNoWindow = true
+                });
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("RunAhkHelper(" + script + ") failed: " + ex.Message);
+            }
+        }
+
+        private int CurrentValueForMode(int mode)
         {
             switch (mode)
             {
-                case 1: /* TODO: switch category to `item`, rebuild the game wheel */ break;
+                case 0: return Clamp(_catalogIndex, 0, Math.Max(0, _catalog.Count - 1));
+                case 1: return LedAnimation;
+                case 2: return Volume;
+                case 3: return DelayMs;
+                case 4: return Brightness;
+                case 5: return AnimationSpeed;
+                case 8: return _intervalSet;
+                default: return 0;
+            }
+        }
+
+        private void ApplyWedgeChoice(int index)
+        {
+            int value = WaccaMenuData.Apply(_arrowMode, index, _intervalSet);
+            switch (_arrowMode)
+            {
+                case 0:
+                    _catalogIndex = Clamp(value, 0, Math.Max(0, _catalog.Count - 1));
+                    RotateWheel(0);
+                    break;
+                case 1:
+                    // The LED animation index is owned by WaccaColorStorage (shared with
+                    // the hardware loop and persisted to JSON) - mirror it here.
+                    LedAnimation = value;
+                    WaccaCircle.WaccaColorStorage.animIndex = (sbyte)Clamp(value, 0, 127);
+                    WaccaCircle.WaccaTable.UpdateMyAnimBasedOnList();
+                    if (_background != null) _background.SetRingTint(value / 100.0);
+                    break;
                 case 2:
-                case 3:
-                    CurrentDifficultyIndex = index;
-                    /* TODO: re-tag jackets with this difficulty */
+                    Volume = value;
+                    // Volume is applied by the external VolSet.ahk helper (same as the wheel).
+                    RunAhkHelper("VolSet.ahk", Volume.ToString());
                     break;
-                case 4: /* TODO: index 0 = toggle favourite, else apply sort `item` */ break;
+                case 3: DelayMs = value; break;
+                case 4:
+                    Brightness = value;
+                    if (_background != null) _background.SetStampColor(StampColorFor(value));
+                    break;
+                case 5:
+                    AnimationSpeed = value;
+                    // The LED ring rotation speed is the only animation the UI owns:
+                    // menu index 0 (slowest) -> 12 s per turn, 10 (fastest) -> 1.2 s.
+                    if (_background != null)
+                        _background.SetRingSpeed(12.0 - Clamp(value, 0, 10) * 1.08);
+                    break;
+                case 8:
+                    _intervalSet = value;
+                    if (_background != null) _background.SetMarquee("PAS / STEP: " + value);
+                    break;
             }
         }
 
-        private void InitializeText(ref TextBlock text, ref SolidColorBrush brush, string value, int left, int top, int width, int height, byte fontsize)
-        {
-            // Create a TextBlock
-            if (text == null)
-            {
-                text = new TextBlock
-                {
-                    Text = value, // Set your desired text
-                    FontSize = fontsize, // ParamStoredInRam.FontSize,           // Change to desired font size
-                    FontFamily = new FontFamily(ParamStoredInRam.FontFamily), // Set the font family
-                    Foreground = brush,
-                    MaxWidth = width,
-                    Width = width,
-                    Height = height,
-                    MaxHeight = height,
-                    TextAlignment = TextAlignment.Center,  // Center text horizontally
-                    TextWrapping = TextWrapping.Wrap,      // Wrap text within the width
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-                // Position the TextBlock on the Canvas
-                Canvas.SetLeft(text, left); // X-coordinate (adjust as needed)
-                Canvas.SetTop(text, top); // Y-coordinate (adjust as needed)
+        public void RotateLeft() { PlayRotateSfx(); RotateWheel(-1); }
+        public void RotateRight() { PlayRotateSfx(); RotateWheel(1); }
 
-                // Optional: Set ZIndex to layer the text
-                Panel.SetZIndex(text, 200);
-
-                // Add the TextBlock to the Canvas
-                myCanvas.Children.Add(text);
-            }
-            else
-            {
-                text.Text = value;
-            }
-        }
-
-        static bool prevent_execution = false;
-        private void RotateWheel(int direction)
-        {
-            if (prevent_execution)
-                return;
-            prevent_execution = true;
-            current += direction;
-            if (current == wheelImages.Count)
-            {
-                current = 0;
-            }
-            if (current < 0)
-            {
-                current = wheelImages.Count - 1;
-            }
-            completeCurrent += direction;
-            if (completeCurrent == imageList.Count)
-            {
-                completeCurrent = 0;
-            }
-            if (completeCurrent < 0)
-            {
-                completeCurrent = imageList.Count - 1;
-            }
-            // Rotate images right (-1) or left (+1)
-            if (direction == -1)
-            {
-            }
-            else if (direction == 1)
-            {
-            }
-            else
-            {
-                return;
-            }
-            int left_id = -1;
-            int right_id = -1;
-            int offScreenLeftWheelId = -1;
-            int offScreenRightWheelId = -1;
-            // Update positions circularly
-            var newPositions = new List<Point>();
-            for (int i = 0; i < positions.Count; i++)
-            {
-                int newIndex = (i - direction + positions.Count) % positions.Count;
-                newPositions.Add(positions[newIndex]);
-            }
-            Image last_1 = null;
-            Image last_2 = null;
-            // Animate each image to its new position and size
-            for (int i = 0; i < wheelImages.Count; i++)
-            {
-                if (wheelImages[i].Source == null)
-                {
-                    Console.WriteLine($"{wheelExe[i]} & {imageList[i]}");
-                }
-                var img = wheelImages[i];
-                var oldPos = positions[i];
-                var newPos = newPositions[i];
-
-                // Animate position
-                AnimateImagePosition(img, oldPos, newPos);
-
-                // Animate size (growth for center, shrink for others)
-                int targetSize = (i == current) ? 256 : 192; // Center image grows to 256, others shrink to 192
-                if (i == current - 1)
-                {
-                    last_1 = img;
-                    left_id = i;
-                }
-                else if (i == current + 1)
-                {
-                    last_2 = img;
-                    right_id = i;
-                }
-                else
-                {
-                    AnimateImageSize(img, targetSize, i);
-                }
-            }
-            if (last_1 == null)
-            {
-                last_1 = wheelImages[8];
-                left_id = 8;
-                offScreenLeftWheelId = 6;
-                offScreenRightWheelId = 3;
-            }
-            else if (last_2 == null)
-            {
-                last_2 = wheelImages[0];
-                right_id = 0;
-                offScreenLeftWheelId = 5;
-                offScreenRightWheelId = 2;
-            }
-            else
-            {
-                offScreenLeftWheelId = current < 3 ? current + 6 : current - 3;
-                offScreenRightWheelId = current > 5 ? current - 6 : current + 3;
-            }
-            int completeCurrentLeft = completeCurrent < 3 ? completeCurrent + imageList.Count - 3 : completeCurrent - 3;
-            int completeCurrentRight = (completeCurrent + 3) % imageList.Count;
-
-
-            wheelExe[offScreenLeftWheelId] = exeList[completeCurrentLeft];
-            wheelImages[offScreenLeftWheelId].Source = new BitmapImage(new Uri(imageList[completeCurrentLeft]));
-            wheelTitles[offScreenLeftWheelId] = ParamStoredInRam.Titles[completeCurrentLeft];
-            wheelDescriptions[offScreenLeftWheelId] = ParamStoredInRam.Descriptions[completeCurrentLeft];
-            wheelAppNumber[offScreenLeftWheelId] = ParamStoredInRam.AppNumber[completeCurrentLeft];
-
-            wheelExe[offScreenRightWheelId] = exeList[completeCurrentRight];
-            wheelImages[offScreenRightWheelId].Source = new BitmapImage(new Uri(imageList[completeCurrentRight]));
-            wheelTitles[offScreenRightWheelId] = ParamStoredInRam.Titles[completeCurrentRight];
-            wheelDescriptions[offScreenRightWheelId] = ParamStoredInRam.Descriptions[completeCurrentRight];
-            wheelAppNumber[offScreenRightWheelId] = ParamStoredInRam.AppNumber[completeCurrentRight];
-
-            AnimateImageSize(last_1, 192, 50);
-            AnimateImageSize(last_2, 192, 51);
-
-            byte[] rgbTitle = ParamStoredInRam.TitleWaccaColor.ToRGB();
-            byte[] rgbDesc = ParamStoredInRam.DescriptionWaccaColor.ToRGB();
-            SolidColorBrush brushTitle = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, rgbTitle[0], rgbTitle[1], rgbTitle[2]));
-            SolidColorBrush brushDesc = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, rgbDesc[0], rgbDesc[1], rgbDesc[2]));
-            InitializeText(ref LeftTitle, ref brushTitle, wheelTitles[left_id], 180, 899, 200, 20, 18);
-            InitializeText(ref LeftDesc, ref brushDesc, wheelDescriptions[left_id], 180, 923, 200, 20, 18);
-            InitializeText(ref centerTitle, ref brushTitle, wheelTitles[current], 365, 1060, 300, 30, 25);
-            InitializeText(ref centerDesc, ref brushDesc, wheelDescriptions[current], 365, 1096, 300, 30, 25);
-            InitializeText(ref RightTitle, ref brushTitle, wheelTitles[right_id], 704, 899, 200, 20, 18);
-            InitializeText(ref RightDesc, ref brushDesc, wheelDescriptions[right_id], 704, 923, 200, 20, 18);
-            // Update the positions list
-            positions = newPositions;
-            Task.Delay(100).ContinueWith(t =>
-            {
-                // Make sure to update UI elements on the UI thread
-                Dispatcher.Invoke(() => endthis());
-            });
-        }
-        public void endthis()
-        {
-            prevent_execution = false;
-        }
-        private void AnimateImagePosition(UIElement image, Point oldPos, Point newPos)
-        {
-            // Create animations for X and Y positions
-            var leftAnimation = new DoubleAnimation
-            {
-                From = oldPos.X,
-                To = newPos.X,
-                Duration = TimeSpan.FromSeconds(0.1),
-                EasingFunction = new SineEase() // Smooth easing
-            };
-
-            var topAnimation = new DoubleAnimation
-            {
-                From = oldPos.Y,
-                To = newPos.Y,
-                Duration = TimeSpan.FromSeconds(0.1),
-                EasingFunction = new SineEase() // Smooth easing
-            };
-
-            // Apply animations
-            image.BeginAnimation(Canvas.LeftProperty, leftAnimation);
-            image.BeginAnimation(Canvas.TopProperty, topAnimation);
-        }
-
-        private void AnimateImageSize(Image image, int targetSize, int zIndex)
-        {
-            // Bring the image to the front by setting a high ZIndex
-            Panel.SetZIndex(image, zIndex);
-
-            // Animate Width
-            var widthAnimation = new DoubleAnimation
-            {
-                From = image.Width,
-                To = targetSize,
-                Duration = TimeSpan.FromSeconds(0.1),
-                EasingFunction = new SineEase() // Smooth easing
-            };
-
-            // Animate Height
-            var heightAnimation = new DoubleAnimation
-            {
-                From = image.Height,
-                To = targetSize,
-                Duration = TimeSpan.FromSeconds(0.1),
-                EasingFunction = new SineEase() // Smooth easing
-            };
-
-            // Apply animations
-            image.BeginAnimation(FrameworkElement.WidthProperty, widthAnimation);
-            image.BeginAnimation(FrameworkElement.HeightProperty, heightAnimation);
-        }
-        private void FadeOutAndStop(int durationMs = 2000)
-        {
-            // Check if the media element is playing
-            if (bgm.Volume > 0)
-            {
-                double initialVolume = 0.5;
-                int steps = 20; // Number of steps for the fade-out
-                double stepDuration = (double)durationMs / steps; // Duration per step in milliseconds
-
-                for (int i = 0; i < steps; i++)
-                {
-                    bgm.Volume -= initialVolume / steps; // Reduce volume gradually
-                    Thread.Sleep((int)stepDuration); // Wait for the step duration
-                }
-
-                // Ensure volume is set to 0 after fade-out
-                bgm.Volume = 0;
-            }
-
-            // Stop the media playback
-            bgm.Stop();
-        }
-
-
-        public void RotateLeft()
-        {
-            player.Play();
-            RotateWheel(-1); // Rotate counterclockwise
-        }
-        public void RotateRight()
-        {
-            player.Play();
-            RotateWheel(1); // Rotate clockwise
-        }
+        /// <summary>Center slot pressed: launch the highlighted entry.</summary>
         public void Launch()
         {
-            Process.Start(wheelExe[current]);
-        }
-        public void CloseTheApp()
-        {
-            this.Hide();
-            FadeOutAndStop(1000); // 1 seconds 
-            Application.Current.Shutdown();
+            if (_catalog.Count == 0 || _catalogIndex < 0 || _catalogIndex >= _catalog.Count) return;
+            string exe = _catalog[_catalogIndex].ExePath;
+            if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe)) return;
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = exe,
+                    WorkingDirectory = System.IO.Path.GetDirectoryName(exe),
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("Erreur lancement : " + ex.Message);
+            }
         }
 
-        bool ispaused = false;
-        protected override void OnKeyDown(System.Windows.Input.KeyEventArgs e)
+        public async void CloseTheApp()
         {
-            if (e.Key == System.Windows.Input.Key.Left)
-            {
-                if (WheelIsOpen()) WheelStep(-1);
-                else RotateLeft();
-            }
-            else if (e.Key == System.Windows.Input.Key.Right)
-            {
-                if (WheelIsOpen()) WheelStep(+1);
-                else RotateRight();
-            }
-            else if (e.Key == System.Windows.Input.Key.Enter)
-            {
-                if (WheelIsOpen()) WheelConfirm();
-                else Launch();
-            }
-            else if (e.Key == System.Windows.Input.Key.Escape)
-            {
-                if (WheelIsOpen()) WheelCancel();
-                else CloseTheApp();
-            }
-            else if (e.Key >= System.Windows.Input.Key.NumPad0 && e.Key <= System.Windows.Input.Key.NumPad5)
-            {
-                OpenWheel(e.Key - System.Windows.Input.Key.NumPad0);
-            }
-            else if (e.Key == System.Windows.Input.Key.F)
-            {
-                if (rescue_mode_f_pressed)
-                { return; }
-                rescue_mode_f_pressed = true;
-                Process.Start(ParamStoredInRam.WaccaReversePath);
-                CloseTheApp();
-            }
-            else if (e.Key == System.Windows.Input.Key.RightShift)
-                InitializeWheel(0);
-            else if (e.Key == System.Windows.Input.Key.Space)
-            {
-                if (ispaused)
-                {
-                    videoPlayer.Play();
-                    ispaused = false;
-                }
-                else
-                {
-                    videoPlayer.Pause();
-                    ispaused = true;
-                }
-            }
+            if (_isClosing) return;
+            _isClosing = true;
+            Hide();
+            if (_background != null) _background.Stop();
+            await FadeOutAndStopAsync(600);
+            if (Application.Current != null) Application.Current.Shutdown();
         }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.Key == Key.Left) RotateLeft();
+            else if (e.Key == Key.Right) RotateRight();
+            else if (e.Key == Key.Enter) Launch();
+            else if (e.Key == Key.Escape) CloseTheApp();
+            else if (e.Key == Key.Tab) { ToggleGameFolder(); e.Handled = true; }
+            else if (e.Key == Key.RightShift) LoadFolder(_isWaccaMode);
+        }
+
+        private static void Place(UIElement el, double x, double y) { Canvas.SetLeft(el, x); Canvas.SetTop(el, y); }
+        private static SolidColorBrush FreezeBrush(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+        private static int Mod(int value, int modulus) { int r = value % modulus; return r < 0 ? r + modulus : r; }
+        private static int Clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
     }
 }

@@ -499,6 +499,8 @@ namespace SpinWheelApp
             BuildChevronButtons();
             BuildNameplates();
             BuildLaunchHitbox();
+            BuildConfirmPad();
+            BuildArrowWedges();
             BuildSwitchButton();
             BuildEmptyOverlay();
         }
@@ -799,6 +801,201 @@ namespace SpinWheelApp
             hit.MouseLeftButtonUp += (s, e) => Launch();
             Place(hit, WaccaBackground.CenterX - 94, 828);
             Panel.SetZIndex(hit, 60);
+            _sceneCanvas.Children.Add(hit);
+        }
+
+        /// <summary>
+        /// STEP 4 : pad de confirmation « 決定 » magenta translucide au centre bas (remplace le
+        /// sunburst supprimé). Nappes de dégradés basse-alpha qui bavent sur le deck à gauche,
+        /// à droite et vers le haut, avec le texte blanc centré. Non-hit-testable : la hitbox
+        /// BuildLaunchHitbox() reste alignée par-dessus.
+        /// </summary>
+        private void BuildConfirmPad()
+        {
+            var pad = new Canvas { Width = 420, Height = 190, IsHitTestVisible = false };
+
+            // Halo externe (bave vers le haut / les côtés, fond quasi transparent).
+            var bleed = new RadialGradientBrush
+            {
+                GradientOrigin = new Point(0.5, 0.62),
+                Center = new Point(0.5, 0.62),
+                RadiusX = 0.62,
+                RadiusY = 0.52
+            };
+            bleed.GradientStops.Add(new GradientStop(Color.FromArgb(0x55, 0xD3, 0x42, 0x53), 0.0));
+            bleed.GradientStops.Add(new GradientStop(Color.FromArgb(0x3A, 0xD6, 0x05, 0x7C), 0.45));
+            bleed.GradientStops.Add(new GradientStop(Color.FromArgb(0x18, 0x79, 0x00, 0x99), 0.75));
+            bleed.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 0x79, 0x00, 0x99), 1.0));
+            bleed.Freeze();
+            pad.Children.Add(new Ellipse
+            {
+                Width = 420,
+                Height = 190,
+                Fill = bleed,
+                IsHitTestVisible = false
+            });
+
+            // Corps du pad : trapèze translucide magenta.
+            var bodyGrad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+            bodyGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0x9E, 0xE3, 0x00, 0xA2), 0.0));
+            bodyGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0xB0, 0xD5, 0x00, 0x82), 0.55));
+            bodyGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0x86, 0xD6, 0x05, 0x7C), 1.0));
+            bodyGrad.Freeze();
+            var body = new Polygon
+            {
+                Points = new PointCollection
+                {
+                    new Point(118, 46), new Point(302, 46),
+                    new Point(330, 132), new Point(90, 132)
+                },
+                Fill = bodyGrad,
+                IsHitTestVisible = false
+            };
+            pad.Children.Add(body);
+
+            // Cœur lumineux pulsant (synchronisé avec l'horloge ambiante).
+            var coreBrush = MakePulseBrush(Color.FromArgb(0x8A, 0xE3, 0x00, 0xA2));
+            var core = new Rectangle
+            {
+                Width = 176,
+                Height = 54,
+                RadiusX = 12,
+                RadiusY = 12,
+                Fill = coreBrush,
+                IsHitTestVisible = false
+            };
+            Place(core, 122, 58);
+            pad.Children.Add(core);
+
+            // Liseré supérieur vif.
+            pad.Children.Add(new Line
+            {
+                X1 = 120, Y1 = 47, X2 = 300, Y2 = 47,
+                Stroke = FreezeBrush(Color.FromArgb(0xC8, 0xFE, 0x02, 0xC2)),
+                StrokeThickness = 2.0,
+                IsHitTestVisible = false
+            });
+
+            var label = new TextBlock
+            {
+                Text = "決定",
+                FontSize = 30,
+                FontWeight = FontWeights.Bold,
+                Foreground = FreezeBrush(Colors.White),
+                IsHitTestVisible = false
+            };
+            Place(label, 190, 68);
+            pad.Children.Add(label);
+
+            Place(pad, WaccaBackground.CenterX - 210, 766);
+            Panel.SetZIndex(pad, 55);
+            _sceneCanvas.Children.Add(pad);
+        }
+
+        /// <summary>
+        /// STEP 4 : deux wedges verts translucides (flèches) épousant le bord interne bas-gauche
+        /// et bas-droit, de part et d'autre du pad « 決定 ». Nappes de dégradés basse-alpha,
+        /// pastille blanche pleine + flèche noire orientée vers l'extérieur/haut le long de l'arc.
+        /// Les hitbox sont câblées sur RotateLeft / RotateRight.
+        /// </summary>
+        private void BuildArrowWedges()
+        {
+            BuildArrowWedge(196, 812, false, RotateLeft,
+                Color.FromRgb(0x8A, 0xCD, 0x0D), Color.FromRgb(0x88, 0xCF, 0x0C), Color.FromRgb(0x48, 0xF1, 0x4D));
+            BuildArrowWedge(700, 812, true, RotateRight,
+                Color.FromRgb(0x8F, 0xC9, 0x11), Color.FromRgb(0x86, 0xCB, 0x14), Color.FromRgb(0x48, 0xF1, 0x4D));
+        }
+
+        private void BuildArrowWedge(double x, double y, bool right, Action onClick,
+            Color core, Color edge, Color dim)
+        {
+            var host = new Canvas { Width = 150, Height = 110, IsHitTestVisible = false };
+
+            // Bave externe douce.
+            var bleed = new RadialGradientBrush
+            {
+                GradientOrigin = new Point(0.5, 0.5),
+                Center = new Point(0.5, 0.5),
+                RadiusX = 0.6,
+                RadiusY = 0.55
+            };
+            bleed.GradientStops.Add(new GradientStop(Color.FromArgb((byte)(dim.A / 2), dim.R, dim.G, dim.B), 0.0));
+            bleed.GradientStops.Add(new GradientStop(Color.FromArgb(0x2A, edge.R, edge.G, edge.B), 0.5));
+            bleed.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, core.R, core.G, core.B), 1.0));
+            bleed.Freeze();
+            host.Children.Add(new Ellipse { Width = 150, Height = 110, Fill = bleed, IsHitTestVisible = false });
+
+            // Corps du wedge (trapèze orienté le long de l'arc).
+            var bodyGrad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+            bodyGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0x9E, core.R, core.G, core.B), 0.0));
+            bodyGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0x86, edge.R, edge.G, edge.B), 1.0));
+            bodyGrad.Freeze();
+
+            Point[] trap = right
+                ? new[] { new Point(34, 30), new Point(118, 44), new Point(112, 86), new Point(28, 74) }
+                : new[] { new Point(32, 44), new Point(116, 30), new Point(122, 74), new Point(38, 86) };
+            host.Children.Add(new Polygon
+            {
+                Points = new PointCollection(trap),
+                Fill = bodyGrad,
+                IsHitTestVisible = false
+            });
+
+            // Cœur pulsant synchronisé.
+            var coreBrush = MakePulseBrush(Color.FromArgb(0x6E, core.R, core.G, core.B));
+            var coreRect = new Rectangle
+            {
+                Width = 74,
+                Height = 30,
+                RadiusX = 10,
+                RadiusY = 10,
+                Fill = coreBrush,
+                IsHitTestVisible = false
+            };
+            Place(coreRect, 42, 42);
+            host.Children.Add(coreRect);
+
+            // Pastille blanche + flèche noire orientée vers l'extérieur/haut.
+            double badgeX = right ? 96 : 22;
+            host.Children.Add(new Ellipse
+            {
+                Width = 30,
+                Height = 30,
+                Fill = FreezeBrush(Color.FromRgb(0xFD, 0xFC, 0xFF)),
+                Stroke = FreezeBrush(Color.FromArgb(0x90, 0x00, 0x00, 0x00)),
+                StrokeThickness = 1.2,
+                IsHitTestVisible = false
+            });
+            // (position gérée par Canvas ci-dessous)
+            var badge = (Ellipse)host.Children[host.Children.Count - 1];
+            Place(badge, badgeX, 20);
+
+            var arrow = new Polygon
+            {
+                Points = right
+                    ? new PointCollection { new Point(18, 8), new Point(18, 22), new Point(30, 15) }
+                    : new PointCollection { new Point(30, 8), new Point(30, 22), new Point(18, 15) },
+                Fill = FreezeBrush(Color.FromRgb(0x00, 0x00, 0x00)),
+                IsHitTestVisible = false
+            };
+            Place(arrow, badgeX + 8, 25);
+
+            // Hitbox tactile.
+            var hit = new Border
+            {
+                Width = 150,
+                Height = 110,
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand
+            };
+            hit.MouseLeftButtonUp += (s, e) => { if (onClick != null) onClick(); };
+
+            Place(host, x, y);
+            Panel.SetZIndex(host, 54);
+            _sceneCanvas.Children.Add(host);
+
+            Place(hit, x, y);
+            Panel.SetZIndex(hit, 56);
             _sceneCanvas.Children.Add(hit);
         }
 

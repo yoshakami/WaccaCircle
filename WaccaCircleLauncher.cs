@@ -502,6 +502,10 @@ namespace SpinWheelApp
             BuildConfirmPad();
             BuildArrowWedges();
             BuildSwitchButton();
+            BuildSettingsTab();
+            BuildVersionTabs();
+            BuildRetourTab();
+            BuildTrierTab();
             BuildEmptyOverlay();
         }
 

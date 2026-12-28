@@ -173,10 +173,12 @@ namespace SpinWheelApp
         private const double DiscR = 130.0;
         // Écartement asymétrique fidèle à WACCA : large ouverture autour du quartier actif,
         // éventail serré entre les quartiers inactifs.
-        private const double ActiveGapDeg = 27.5;
-        private const double InactiveStepDeg = 13.5;
-        private const double ActiveSlideX = -46.0;
-        private const double ActiveLabelShiftX = 22.0;
+        // Tight arcade fan: active wings nearly kiss neighboring wedges (~1.3°-1.5° gap).
+        private const double ActiveGapDeg = 18.2;
+        private const double InactiveStepDeg = 12.5;
+        private const double ActiveSlideX = -42.0;
+        private const double ActiveLabelShiftX = 16.0;
+
 
         private sealed class WedgeVisual
         {
@@ -631,14 +633,14 @@ namespace SpinWheelApp
 
             var labelBrush = new SolidColorBrush(RestLabelColor);
 
-            var wingTopScale = new ScaleTransform(1, 0.01, 258, 486);
+            var wingTopScale = new ScaleTransform(1, 0.01, 236, 484.5);
             var wingTop = new Polygon
             {
                 Points = new PointCollection
-                {
-                    new Point(96, 442), new Point(420, 488),
-                    new Point(420, 500), new Point(96, 476)
-                },
+    {
+        new Point(56, 416), new Point(416, 486),
+        new Point(416, 502), new Point(56, 467)
+    },
                 Fill = wingTopFill,
                 Stroke = wingTopStroke,
                 StrokeThickness = 1.6,
@@ -646,14 +648,14 @@ namespace SpinWheelApp
                 IsHitTestVisible = false
             };
 
-            var wingBotScale = new ScaleTransform(1, 0.01, 258, 534);
+            var wingBotScale = new ScaleTransform(1, 0.01, 236, 535.5);
             var wingBot = new Polygon
             {
                 Points = new PointCollection
-                {
-                    new Point(96, 544), new Point(420, 520),
-                    new Point(420, 532), new Point(96, 578)
-                },
+    {
+        new Point(56, 553), new Point(416, 518),
+        new Point(416, 534), new Point(56, 604)
+    },
                 Fill = wingBotFill,
                 Stroke = wingBotStroke,
                 StrokeThickness = 1.6,
@@ -664,26 +666,26 @@ namespace SpinWheelApp
             var bodyOuterRim = new Polygon
             {
                 Points = new PointCollection
-                {
-                    new Point(93, 473), new Point(424, 498),
-                    new Point(424, 522), new Point(93, 547)
-                },
+    {
+        new Point(54.5, 465.5), new Point(416, 500.5),
+        new Point(416, 519.5), new Point(54.5, 554.5)
+    },
                 Fill = Brushes.Transparent,
                 Stroke = outerRimBrush,
-                StrokeThickness = 1.2,
+                StrokeThickness = 1.0,
                 IsHitTestVisible = false
             };
 
             var body = new Polygon
             {
                 Points = new PointCollection
-                {
-                    new Point(96, 476), new Point(424, 500),
-                    new Point(424, 520), new Point(96, 544)
-                },
+    {
+        new Point(56, 467), new Point(416, 502),
+        new Point(416, 518), new Point(56, 553)
+    },
                 Fill = bodyFill,
                 Stroke = bodyStroke,
-                StrokeThickness = 3.8,
+                StrokeThickness = 2.6,
                 Cursor = Cursors.Hand,
                 IsHitTestVisible = true
             };
@@ -691,23 +693,23 @@ namespace SpinWheelApp
             var bodyInnerRim = new Polygon
             {
                 Points = new PointCollection
-                {
-                    new Point(100, 480), new Point(420, 502),
-                    new Point(420, 518), new Point(100, 540)
-                },
+    {
+        new Point(60, 471), new Point(412, 504),
+        new Point(412, 516), new Point(60, 549)
+    },
                 Fill = Brushes.Transparent,
                 Stroke = innerRimBrush,
-                StrokeThickness = 1.2,
+                StrokeThickness = 1.1,
                 IsHitTestVisible = false
             };
 
             var sheenPoly = new Polygon
             {
                 Points = new PointCollection
-                {
-                    new Point(100, 480), new Point(420, 502),
-                    new Point(420, 518), new Point(100, 540)
-                },
+    {
+        new Point(60, 471), new Point(412, 504),
+        new Point(412, 516), new Point(60, 549)
+    },
                 Fill = sheenBrush,
                 IsHitTestVisible = false
             };
@@ -733,7 +735,8 @@ namespace SpinWheelApp
                 IsHitTestVisible = false
             };
             labelHost.Children.Add(label);
-            Place(labelHost, 112, 491);
+            Place(labelHost, 124, 491);
+
 
             c.Children.Add(wingTop);
             c.Children.Add(wingBot);
@@ -1274,7 +1277,7 @@ namespace SpinWheelApp
                         w.Slide.X = 0.0;
                         w.LabelShift.X = 0.0;
                     }
-                    w.Body.StrokeThickness = 3.8;
+                    w.Body.StrokeThickness = 2.6;
                     w.BodyInnerRim.StrokeThickness = 1.1;
                 }
             }
@@ -1401,23 +1404,34 @@ namespace SpinWheelApp
 
         private void PlayOpen()
         {
+            var hubScale = EnsureScaleAtHub(_hub);
+            var flagT = EnsureTranslate(_setFlag);
+            var bannerT = EnsureTranslate(_banner);
+            var fanRot = EnsureRotateAtHub(_fan);
+            var okScale = EnsureScale(_okPad);
+
+            // Pre-seed starting values so delayed animations don't flash at 100% first.
+            _veil.Opacity = 0.0;
+            _hub.Opacity = 0.0; hubScale.ScaleX = 0.62; hubScale.ScaleY = 0.62;
+            _setFlag.Opacity = 0.0; flagT.X = -24;
+            _banner.Opacity = 0.0; bannerT.X = 90;
+            _fan.Opacity = 0.0; fanRot.Angle = 55;
+            _defaultTab.Opacity = 0.0;
+            _okPad.Opacity = 0.0; okScale.ScaleX = 0.5; okScale.ScaleY = 0.5;
+
             _veil.BeginAnimation(OpacityProperty, DAnim(0.0, 1.0, 120, 0, EaseOut));
 
-            var hubScale = EnsureScaleAtHub(_hub);
             var hubPop = KeyAnim(Tuple.Create(0.62, 0), Tuple.Create(1.04, 190), Tuple.Create(1.0, 260));
             hubScale.BeginAnimation(ScaleTransform.ScaleXProperty, hubPop);
             hubScale.BeginAnimation(ScaleTransform.ScaleYProperty, hubPop);
             _hub.BeginAnimation(OpacityProperty, DAnim(0.0, 1.0, 170, 60, EaseOut));
 
-            var flagT = EnsureTranslate(_setFlag);
             _setFlag.BeginAnimation(OpacityProperty, DAnim(0.0, 1.0, 110, 40, EaseOut));
             flagT.BeginAnimation(TranslateTransform.XProperty, DAnim(-24, 0, 150, 40, EaseOut));
 
-            var bannerT = EnsureTranslate(_banner);
             _banner.BeginAnimation(OpacityProperty, DAnim(0.0, 1.0, 150, 90, EaseOut));
             bannerT.BeginAnimation(TranslateTransform.XProperty, DAnim(90, 0, 180, 90, EaseOut));
 
-            var fanRot = EnsureRotateAtHub(_fan);
             var quartic = new QuarticEase { EasingMode = EasingMode.EaseOut };
             quartic.Freeze();
             _fan.BeginAnimation(OpacityProperty, DAnim(0.0, 1.0, 180, 150, EaseOut));
@@ -1425,7 +1439,6 @@ namespace SpinWheelApp
 
             _defaultTab.BeginAnimation(OpacityProperty, DAnim(0.0, 1.0, 140, 210, EaseOut));
 
-            var okScale = EnsureScale(_okPad);
             _okPad.BeginAnimation(OpacityProperty, DAnim(0.0, 1.0, 140, 210, EaseOut));
             okScale.BeginAnimation(ScaleTransform.ScaleXProperty, DAnim(0.5, 1.0, 160, 210, EaseOut));
             okScale.BeginAnimation(ScaleTransform.ScaleYProperty, DAnim(0.5, 1.0, 160, 210, EaseOut));

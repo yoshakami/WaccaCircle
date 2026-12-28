@@ -484,7 +484,6 @@ namespace SpinWheelApp
                 BaseColor = brush.Color,
                 PeakColor = peak
             });
-            StartPulseClock();
         }
 
         private SolidColorBrush MakePulseBrush(Color baseColor)
@@ -508,6 +507,9 @@ namespace SpinWheelApp
             }
             if (_pulseEntries.Count == 0) return;
 
+            var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
+            ease.Freeze();
+
             var clock = new Storyboard
             {
                 Duration = TimeSpan.FromSeconds(PulsePeriodSeconds),
@@ -520,9 +522,9 @@ namespace SpinWheelApp
                     Duration = TimeSpan.FromSeconds(PulsePeriodSeconds),
                     RepeatBehavior = RepeatBehavior.Forever
                 };
-                a.KeyFrames.Add(new LinearColorKeyFrame(entry.BaseColor, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(0.0))));
-                a.KeyFrames.Add(new LinearColorKeyFrame(entry.PeakColor, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(PulsePeriodSeconds * 0.5))));
-                a.KeyFrames.Add(new LinearColorKeyFrame(entry.BaseColor, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(PulsePeriodSeconds))));
+                a.KeyFrames.Add(new EasingColorKeyFrame(entry.BaseColor, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(0.0)), ease));
+                a.KeyFrames.Add(new EasingColorKeyFrame(entry.PeakColor, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(PulsePeriodSeconds * 0.5)), ease));
+                a.KeyFrames.Add(new EasingColorKeyFrame(entry.BaseColor, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(PulsePeriodSeconds)), ease));
                 Storyboard.SetTarget(a, entry.Brush);
                 Storyboard.SetTargetProperty(a, new PropertyPath(SolidColorBrush.ColorProperty));
                 clock.Children.Add(a);
@@ -530,6 +532,7 @@ namespace SpinWheelApp
             _pulseClock = clock;
             _pulseClock.Begin();
         }
+
 
         private static void AnimateBrushColor(SolidColorBrush brush, Color to, int ms)
         {
@@ -804,7 +807,6 @@ namespace SpinWheelApp
             BuildMiniStrip();
             BuildConnectorStems();
             BuildMainWheelSlots();
-            ApplyWheelThemeGradients(ParamStoredInRam.IsWaccaMode ? WaccaAccent : GamesAccent);
             BuildChevronButtons();
             BuildNameplates();
             BuildLaunchHitbox();
@@ -817,6 +819,7 @@ namespace SpinWheelApp
             BuildTrierTab();
             BuildSettingsModeBadge();
             BuildEmptyOverlay();
+            StartPulseClock();
         }
 
         // ==================================================================
@@ -857,7 +860,7 @@ namespace SpinWheelApp
                 IsHitTestVisible = false
             };
             Place(_settingsModeHost, WaccaBackground.CenterX - 110, 150);
-            Panel.SetZIndex(_settingsModeHost, 150);
+            Panel.SetZIndex(_settingsModeHost, 550);
             _sceneCanvas.Children.Add(_settingsModeHost);
         }
 
@@ -934,9 +937,8 @@ namespace SpinWheelApp
 
                 Type colorType = Type.GetType("LilyConsole.LightColor, LilyConsole");
                 if (colorType == null) return;
-                object lit = Activator.CreateInstance(colorType, new byte[] { 0xFF, 0x1E, 0x3C });
-                object off = Activator.CreateInstance(colorType, new byte[] { 0, 0, 0 });
-
+                object lit = Activator.CreateInstance(colorType, new object[] { (byte)0xFF, (byte)0x1E, (byte)0x3C });
+                object off = Activator.CreateInstance(colorType, new object[] { (byte)0, (byte)0, (byte)0 });
                 System.Reflection.MethodInfo setSeg = t.GetMethod("SetSegmentColor",
                     new[] { typeof(int), typeof(int), colorType });
                 if (setSeg == null) return;
@@ -1360,6 +1362,215 @@ namespace SpinWheelApp
             Place(_launchHitbox, WaccaBackground.CenterX - 110, 814);
             Panel.SetZIndex(_launchHitbox, 60);
             _sceneCanvas.Children.Add(_launchHitbox);
+        }
+        private static PathGeometry BuildArcGeo(double rIn, double rOut, double startDeg, double endDeg)
+        {
+            const double cx = WaccaBackground.CenterX;
+            const double cy = WaccaBackground.CenterY;
+            double a0 = startDeg * Math.PI / 180.0;
+            double a1 = endDeg * Math.PI / 180.0;
+            bool largeArc = (endDeg - startDeg) > 180.0;
+
+            Point o0 = new Point(cx + rOut * Math.Cos(a0), cy + rOut * Math.Sin(a0));
+            Point o1 = new Point(cx + rOut * Math.Cos(a1), cy + rOut * Math.Sin(a1));
+            Point i1 = new Point(cx + rIn * Math.Cos(a1), cy + rIn * Math.Sin(a1));
+            Point i0 = new Point(cx + rIn * Math.Cos(a0), cy + rIn * Math.Sin(a0));
+
+            var fig = new PathFigure { StartPoint = o0, IsClosed = true };
+            fig.Segments.Add(new ArcSegment(o1, new Size(rOut, rOut), 0, largeArc, SweepDirection.Clockwise, true));
+            fig.Segments.Add(new LineSegment(i1, true));
+            fig.Segments.Add(new ArcSegment(i0, new Size(rIn, rIn), 0, largeArc, SweepDirection.Counterclockwise, true));
+            var geo = new PathGeometry();
+            geo.Figures.Add(fig);
+            geo.Freeze();
+            return geo;
+        }
+
+        private static void StartBreathingOpacity(UIElement el, double minOp, double maxOp, double periodSec, double delaySec)
+        {
+            var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
+            ease.Freeze();
+            var anim = new DoubleAnimation(minOp, maxOp, TimeSpan.FromSeconds(periodSec * 0.5))
+            {
+                BeginTime = TimeSpan.FromSeconds(delaySec),
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = ease
+            };
+            el.BeginAnimation(UIElement.OpacityProperty, anim);
+        }
+
+        // Clipped strictly to the arc's tight bounding box so the glint glides slowly across the button
+        private static FrameworkElement MakeArcSheenLayer(PathGeometry arcGeo, Color tint, double periodSec, double delaySec, byte peakAlpha)
+        {
+            Rect b = arcGeo.Bounds;
+            var localClip = arcGeo.Clone();
+            localClip.Transform = new TranslateTransform(-b.X, -b.Y);
+            localClip.Freeze();
+
+            var sheen = MakeIdleSheenLayer(b.Width, b.Height, new CornerRadius(0), tint, periodSec, delaySec, peakAlpha);
+            sheen.Clip = localClip;
+            Place(sheen, b.X, b.Y);
+            return sheen;
+        }
+
+        private static Grid MakeArcBadge(double angleDeg, double radius, UIElement icon)
+        {
+            double rad = angleDeg * Math.PI / 180.0;
+            double bx = WaccaBackground.CenterX + radius * Math.Cos(rad);
+            double by = WaccaBackground.CenterY + radius * Math.Sin(rad);
+            var badge = new Grid { Width = 28, Height = 28, IsHitTestVisible = false };
+            badge.Children.Add(new Ellipse
+            {
+                Width = 28,
+                Height = 28,
+                Fill = FreezeBrush(Color.FromRgb(0xFD, 0xFC, 0xFF)),
+                Stroke = FreezeBrush(Color.FromArgb(0x95, 0x00, 0x00, 0x00)),
+                StrokeThickness = 1.2
+            });
+            if (icon is FrameworkElement fe)
+            {
+                fe.HorizontalAlignment = HorizontalAlignment.Center;
+                fe.VerticalAlignment = VerticalAlignment.Center;
+                badge.Children.Add(fe);
+            }
+            Place(badge, bx - 14, by - 14);
+            return badge;
+        }
+
+        private Border BuildCurvedRimTab(
+            string text,
+            double startDeg, double endDeg,
+            double rIn, double rOut,
+            Color top, Color core, Color bottom, Color glowColor,
+            double textRotDeg, double fontSize,
+            double pulseDelaySec,
+            Action onClick,
+            double? badgeAngleDeg = null, UIElement badgeIcon = null,
+            int zIndex = 120)
+        {
+            double midDeg = (startDeg + endDeg) * 0.5;
+            double rMid = (rIn + rOut) * 0.5;
+            double midRad = midDeg * Math.PI / 180.0;
+            double midX = WaccaBackground.CenterX + rMid * Math.Cos(midRad);
+            double midY = WaccaBackground.CenterY + rMid * Math.Sin(midRad);
+
+            PathGeometry geo = BuildArcGeo(rIn, rOut, startDeg, endDeg);
+
+            // Outer Border kept for UpdateSwitchVisual() compatibility; Background=null passes clicks outside the arc.
+            var host = new Border { Width = 1000, Height = 1000, Background = null };
+            var scale = new ScaleTransform(1.0, 1.0, midX, midY);
+            var root = new Canvas { Width = 1000, Height = 1000, RenderTransform = scale };
+
+            // 1) Breathing neon outer halo
+            var haloPath = new System.Windows.Shapes.Path
+            {
+                Data = geo,
+                Fill = Brushes.Transparent,
+                Stroke = FreezeBrush(Color.FromArgb(0x70, glowColor.R, glowColor.G, glowColor.B)),
+                StrokeThickness = 14.0,
+                StrokeLineJoin = PenLineJoin.Round,
+                IsHitTestVisible = false
+            };
+            StartBreathingOpacity(haloPath, 0.25, 0.90, 2.4, pulseDelaySec);
+            root.Children.Add(haloPath);
+
+            // 2) Curved translucent body
+            var bodyGrad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+            bodyGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0xC8, top.R, top.G, top.B), 0.0));
+            bodyGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0xDC, core.R, core.G, core.B), 0.5));
+            bodyGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0xC4, bottom.R, bottom.G, bottom.B), 1.0));
+            bodyGrad.Freeze();
+
+            root.Children.Add(new System.Windows.Shapes.Path
+            {
+                Data = geo,
+                Fill = bodyGrad,
+                Stroke = FreezeBrush(Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF)),
+                StrokeThickness = 1.4,
+                StrokeLineJoin = PenLineJoin.Round,
+                IsHitTestVisible = false
+            });
+
+            // 3) Staggered breathing inner glow fill
+            var pulseFill = new System.Windows.Shapes.Path
+            {
+                Data = geo,
+                Fill = FreezeBrush(Color.FromArgb(0x66, glowColor.R, glowColor.G, glowColor.B)),
+                IsHitTestVisible = false
+            };
+            StartBreathingOpacity(pulseFill, 0.08, 0.78, 2.4, pulseDelaySec);
+            root.Children.Add(pulseFill);
+
+            // 4) Sweeping sheen clipped to the arc bounds
+            root.Children.Add(MakeArcSheenLayer(geo, Colors.White, 3.8, pulseDelaySec, 0x58));
+
+            // 5) Hover / press flash layers
+            var hoverBrush = new SolidColorBrush(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF));
+            root.Children.Add(new System.Windows.Shapes.Path { Data = geo, Fill = hoverBrush, IsHitTestVisible = false });
+
+            var flashBrush = new SolidColorBrush(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF));
+            root.Children.Add(new System.Windows.Shapes.Path { Data = geo, Fill = flashBrush, IsHitTestVisible = false });
+
+            // 6) Centered label (direct child inside a Grid keeps UpdateSwitchVisual() easy to match)
+            if (!string.IsNullOrEmpty(text))
+            {
+                var label = new TextBlock
+                {
+                    Text = text,
+                    FontSize = fontSize,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = FreezeBrush(Colors.White),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    RenderTransformOrigin = new Point(0.5, 0.5),
+                    RenderTransform = new RotateTransform(textRotDeg),
+                    IsHitTestVisible = false
+                };
+                var labelHost = new Grid { Width = 140, Height = 40, IsHitTestVisible = false };
+                labelHost.Children.Add(label);
+                Place(labelHost, midX - 70, midY - 20);
+                root.Children.Add(labelHost);
+            }
+
+            // 7) Optional circular white icon badge aligned cleanly along the arc radius
+            if (badgeAngleDeg.HasValue && badgeIcon != null)
+                root.Children.Add(MakeArcBadge(badgeAngleDeg.Value, rMid, badgeIcon));
+
+            // 8) Precise curved hit-area
+            var hitPath = new System.Windows.Shapes.Path
+            {
+                Data = geo,
+                Fill = Brushes.Transparent,
+                Cursor = Cursors.Hand,
+                IsHitTestVisible = true
+            };
+            if (onClick != null) hitPath.MouseLeftButtonUp += (s, e) => onClick();
+            AttachInteractiveFeedback(
+                hitPath,
+                scale,
+                hoverBrush, Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF),
+                flashBrush, Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF),
+                1.05, 0.94);
+            root.Children.Add(hitPath);
+
+            host.Child = root;
+            Place(host, 0, 0);
+            Panel.SetZIndex(host, zIndex);
+            _sceneCanvas.Children.Add(host);
+            return host;
+        }
+
+        private static Polygon MakeTriArrow(bool right)
+        {
+            return new Polygon
+            {
+                Points = right
+                    ? new PointCollection { new Point(0, 0), new Point(0, 12), new Point(9, 6) }
+                    : new PointCollection { new Point(9, 0), new Point(9, 12), new Point(0, 6) },
+                Fill = FreezeBrush(Color.FromRgb(0x00, 0x00, 0x00)),
+                Margin = right ? new Thickness(2, 0, 0, 0) : new Thickness(0, 0, 2, 0)
+            };
         }
 
         /// <summary>
@@ -2196,6 +2407,7 @@ namespace SpinWheelApp
         /// </summary>
         private void OpenSortOverlay()
         {
+            Panel.SetZIndex(_settingsModeHost, 550);
             if (_sortOverlay == null)
             {
                 _sortOverlay = new WaccaSortOverlay
@@ -2311,6 +2523,22 @@ namespace SpinWheelApp
             get { return ParamStoredInRam.NormalizeSortMode(ParamStoredInRam.SortMode); }
         }
 
+        private void SyncParallelListsFromCatalog()
+        {
+            wheelAppNumber.Clear();
+            ParamStoredInRam.FileNames.Clear();
+            ParamStoredInRam.Titles.Clear();
+            ParamStoredInRam.Descriptions.Clear();
+            ParamStoredInRam.AppNumber.Clear();
+            foreach (var item in _catalog)
+            {
+                wheelAppNumber.Add(item.AppNumber);
+                ParamStoredInRam.FileNames.Add(item.FileKey);
+                ParamStoredInRam.Titles.Add(item.Title);
+                ParamStoredInRam.Descriptions.Add(item.Description);
+                ParamStoredInRam.AppNumber.Add(item.AppNumber);
+            }
+        }
         private void LoadFolder(bool waccaMode)
         {
             _isWaccaMode = waccaMode;
@@ -2383,8 +2611,12 @@ namespace SpinWheelApp
 
             _catalogIndex = 0;
             current = 0;
+            _catalogIndex = 0;
+            current = 0;
+            ApplyCatalogSort();
+            SyncParallelListsFromCatalog(); // keep wheelAppNumber & ParamStoredInRam.* in sync
 
-            Color themeAccent = _isWaccaMode ? WaccaAccent : GamesAccent;
+        Color themeAccent = _isWaccaMode ? WaccaAccent : GamesAccent;
             _background.SetAccent(themeAccent);
             _background.SetStampColor(_isWaccaMode ? CyanAccent : WaccaAccent);
             ApplyWheelThemeGradients(themeAccent);
@@ -2767,6 +2999,7 @@ namespace SpinWheelApp
 
         public void OpenWheel(int mode)
         {
+            Panel.SetZIndex(_settingsModeHost, 550);
             _arrowMode = mode;
             if (!WaccaMenuData.IsModeImplemented(mode)) return;
             EnsureWedgeMenu();
@@ -2814,10 +3047,32 @@ namespace SpinWheelApp
         {
             if (_wedgeMenu != null) return;
             _wedgeMenu = new WaccaWedgeMenu();
-            _wedgeMenu.Confirmed += idx => { ApplyWedgeChoice(idx); _wedgeMenu.Hide(); if (_background != null) _background.SetArrowsVisible(true); };
-            _wedgeMenu.Cancelled += () => { _wedgeMenu.Hide(); if (_background != null) _background.SetArrowsVisible(true); };
-            _wedgeMenu.DefaultRequested += () => { ApplyWedgeChoice(WaccaMenuData.GetDefaultValue(_arrowMode)); _wedgeMenu.Hide(); if (_background != null) _background.SetArrowsVisible(true); };
-            _wedgeMenu.SourceSwitchRequested += waccaMode => { LoadFolder(waccaMode); };
+            _wedgeMenu.Confirmed += idx =>
+            {
+                ApplyWedgeChoice(idx);
+                _wedgeMenu.Hide();
+                ShowSettingsModeBadge(false);
+                if (_background != null) _background.SetArrowsVisible(true);
+            };
+            _wedgeMenu.Cancelled += () =>
+            {
+                _wedgeMenu.Hide();
+                ShowSettingsModeBadge(false);
+                if (_background != null) _background.SetArrowsVisible(true);
+            };
+            _wedgeMenu.DefaultRequested += () =>
+            {
+                ApplyWedgeChoice(WaccaMenuData.GetDefaultValue(_arrowMode));
+                _wedgeMenu.Hide();
+                ShowSettingsModeBadge(false);
+                if (_background != null) _background.SetArrowsVisible(true);
+            };
+            _wedgeMenu.SourceSwitchRequested += waccaMode =>
+            {
+                LoadFolder(waccaMode);
+                ParamStoredInRam.IsWaccaMode = _isWaccaMode;
+                SaveConfig();
+            };
             _sceneCanvas.Children.Add(_wedgeMenu);
             // ÉTAPE 2 : sur un Canvas, HorizontalAlignment=Stretch ne résout PAS la taille ->
             // le Viewbox (D=560) s'affichait brut en (0,0) avec son centre en (280,280).

@@ -239,6 +239,11 @@ namespace SpinWheelApp
         {
             public Border Frame;
             public Image Img;
+            public TranslateTransform Translate;
+            public ScaleTransform Scale;
+            public double BaseX;
+            public double BaseY;
+            public double BaseSize;
         }
 
         private readonly List<CatalogItem> _catalog = new List<CatalogItem>();
@@ -274,6 +279,59 @@ namespace SpinWheelApp
 
         private MediaElement _bgm;
         private SoundPlayer _rotatePlayer;
+
+        // STEP 3 : horloge de pulsation ambiante partagée. La frontière verte citron de la
+        // carte centrale pulse #8ACD0D <-> #90FF18 ; les pads de l'ÉTAPE 4 s'y synchronisent
+        // en enregistrant leur SolidColorBrush via RegisterPulseBrush(...).
+        private readonly List<SolidColorBrush> _pulseBrushes = new List<SolidColorBrush>();
+        private Storyboard _pulseClock;
+        private const double PulsePeriodSeconds = 2.4;
+
+        /// <summary>
+        /// Enregistre un pinceau pour qu'il pulse en #8ACD0D &lt;-&gt; #90FF18 avec l'horloge
+        /// ambiante partagée (STEP 3/4). Démarre l'horloge à la première inscription.
+        /// </summary>
+        private void RegisterPulseBrush(SolidColorBrush brush)
+        {
+            if (brush == null || brush.IsFrozen) return;
+            _pulseBrushes.Add(brush);
+            StartPulseClock();
+        }
+
+        /// <summary>
+        /// Crée un pinceau NON-gelé inscrit à l'horloge de pulsation ambiante (#8ACD0D &lt;-&gt; #90FF18).
+        /// </summary>
+        private SolidColorBrush MakePulseBrush(Color baseColor)
+        {
+            var b = new SolidColorBrush(baseColor);
+            RegisterPulseBrush(b);
+            return b;
+        }
+
+        private void StartPulseClock()
+        {
+            var clock = new Storyboard
+            {
+                Duration = TimeSpan.FromSeconds(PulsePeriodSeconds),
+                RepeatBehavior = RepeatBehavior.Forever
+            };
+            foreach (var b in _pulseBrushes)
+            {
+                var a = new ColorAnimationUsingKeyFrames
+                {
+                    Duration = TimeSpan.FromSeconds(PulsePeriodSeconds),
+                    RepeatBehavior = RepeatBehavior.Forever
+                };
+                a.KeyFrames.Add(new LinearColorKeyFrame(Color.FromRgb(0x8A, 0xCD, 0x0D), KeyTime.FromTimeSpan(TimeSpan.FromSeconds(0.0))));
+                a.KeyFrames.Add(new LinearColorKeyFrame(Color.FromRgb(0x90, 0xFF, 0x18), KeyTime.FromTimeSpan(TimeSpan.FromSeconds(PulsePeriodSeconds * 0.5))));
+                a.KeyFrames.Add(new LinearColorKeyFrame(Color.FromRgb(0x8A, 0xCD, 0x0D), KeyTime.FromTimeSpan(TimeSpan.FromSeconds(PulsePeriodSeconds))));
+                Storyboard.SetTarget(a, b);
+                Storyboard.SetTargetProperty(a, new PropertyPath(SolidColorBrush.ColorProperty));
+                clock.Children.Add(a);
+            }
+            _pulseClock = clock;
+            _pulseClock.Begin();
+        }
         private bool _hasRotateSound = false;
         private bool _isClosing = false;
         private bool _isRotating = false;
@@ -436,6 +494,7 @@ namespace SpinWheelApp
             _wheelClipLayer.Children.Add(_thumbLayer);
 
             BuildMiniStrip();
+            BuildConnectorStems();
             BuildMainWheelSlots();
             BuildChevronButtons();
             BuildNameplates();
@@ -460,6 +519,9 @@ namespace SpinWheelApp
                 var img = new Image { Stretch = Stretch.Uniform, SnapsToDevicePixels = true };
                 RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
 
+                var miniTranslate = new TranslateTransform(0, 0);
+                var miniScale = new ScaleTransform(1.0, 1.0);
+
                 var frame = new Border
                 {
                     Width = s,
@@ -470,7 +532,9 @@ namespace SpinWheelApp
                     BorderBrush = FreezeBrush(isCenter ? GamesAccent : Color.FromArgb(0xB0, 0xCF, 0xDC, 0xFF)),
                     Opacity = ops[i],
                     Child = img,
-                    Cursor = Cursors.Hand
+                    Cursor = Cursors.Hand,
+                    RenderTransformOrigin = new Point(0.5, 0.5),
+                    RenderTransform = miniScale
                 };
                 Place(frame, xs[i] - s / 2.0, ys[i] - s / 2.0);
                 Panel.SetZIndex(frame, isCenter ? 10 : (5 - Math.Abs(offset)));
@@ -484,7 +548,75 @@ namespace SpinWheelApp
                 };
 
                 _miniLayer.Children.Add(frame);
-                _miniSlots[i] = new MiniSlot { Frame = frame, Img = img };
+                _miniSlots[i] = new MiniSlot
+                {
+                    Frame = frame,
+                    Img = img,
+                    Translate = miniTranslate,
+                    Scale = miniScale,
+                    BaseX = xs[i] - s / 2.0,
+                    BaseY = ys[i] - s / 2.0,
+                    BaseSize = s
+                };
+            }
+        }
+
+        /// <summary>Échelle cible d'une vignette du mini-bandeau (courbe identique à la grande roue).</summary>
+        private static double MiniScaleAt(int i)
+        {
+            double[] s = { 0.62, 0.74, 0.86, 1.0, 0.86, 0.74, 0.62 };
+            return s[Math.Max(0, Math.Min(6, i))];
+        }
+
+        /// <summary>Opacité cible d'une vignette du mini-bandeau.</summary>
+        private static double MiniOpacityAt(int i)
+        {
+            double[] o = { 0.65, 0.82, 0.94, 1.0, 0.94, 0.82, 0.65 };
+            return o[Math.Max(0, Math.Min(6, i))];
+        }
+
+        /// <summary>
+        /// STEP 3 : fines tiges de connexion verticales partant du bas de chaque vignette du
+        /// mini-bandeau vers les emplacements de la grande roue en dessous, surmontées d'un
+        /// petit point plein (comme background.mp4). Non-hit-testable, décor statique.
+        /// </summary>
+        private void BuildConnectorStems()
+        {
+            var stemBrush = FreezeBrush(Color.FromArgb(0x90, 0x8A, 0xCD, 0x0D));
+            var dotBrush = FreezeBrush(Color.FromRgb(0x90, 0xFF, 0x18));
+
+            double[] miniX = { 334, 382, 436, 500, 564, 618, 666 };
+            double[] miniBottomY = { 347, 343, 340, 342, 340, 343, 347 };
+            double[] wheelTopY = { 470, 460, 430, 372, 430, 460, 470 };
+
+            for (int i = 0; i < 7; i++)
+            {
+                double x = miniX[i];
+                double y0 = miniBottomY[i];
+                double y1 = wheelTopY[i];
+                if (y1 <= y0) y1 = y0 + 8;
+
+                var stem = new Line
+                {
+                    X1 = x,
+                    Y1 = y0,
+                    X2 = x,
+                    Y2 = y1,
+                    Stroke = stemBrush,
+                    StrokeThickness = 1.4,
+                    IsHitTestVisible = false
+                };
+                _miniLayer.Children.Add(stem);
+
+                var dot = new Ellipse
+                {
+                    Width = 5.0,
+                    Height = 5.0,
+                    Fill = dotBrush,
+                    IsHitTestVisible = false
+                };
+                Place(dot, x - 2.5, y1 - 2.5);
+                _miniLayer.Children.Add(dot);
             }
         }
 
@@ -601,9 +733,9 @@ namespace SpinWheelApp
                 CornerRadius = new CornerRadius(isCenter ? 6 : 4),
                 Background = FreezeBrush(Color.FromArgb(0xD8, 0x0B, 0x0D, 0x24)),
                 BorderThickness = new Thickness(isCenter ? 1.8 : 1.0),
-                BorderBrush = FreezeBrush(isCenter
-                    ? Color.FromArgb(0xD0, 0xE8, 0xF4, 0xFF)
-                    : Color.FromArgb(0x70, 0x8A, 0x9C, 0xCC)),
+                BorderBrush = isCenter
+                    ? MakePulseBrush(Color.FromRgb(0x8A, 0xCD, 0x0D))
+                    : FreezeBrush(Color.FromArgb(0x70, 0x8A, 0x9C, 0xCC)),
                 IsHitTestVisible = false
             };
 
@@ -629,7 +761,8 @@ namespace SpinWheelApp
                 FontWeight = FontWeights.Bold,
                 FontFamily = ff,
                 Foreground = _titleBrush,
-                TextAlignment = isCenter ? TextAlignment.Center : TextAlignment.Left,
+                TextAlignment = TextAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
             descTb = new TextBlock
@@ -638,7 +771,8 @@ namespace SpinWheelApp
                 FontSize = descSize,
                 FontFamily = ff,
                 Foreground = _descBrush,
-                TextAlignment = isCenter ? TextAlignment.Center : TextAlignment.Left,
+                TextAlignment = TextAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
             stack.Children.Add(titleTb);
@@ -1103,6 +1237,10 @@ namespace SpinWheelApp
                 double targetScale = SlotScale[i];
                 double targetOpacity = SlotOpacity[i];
 
+                // Mini-strip : mêmes durées/easing/décalage directionnel/échelle/opacité que la grande roue.
+                double miniTargetScale = MiniScaleAt(i);
+                double miniTargetOpacity = MiniOpacityAt(i);
+
                 if (animate && animDirection != 0)
                 {
                     int fromIdx = Clamp(i + animDirection, 0, 6);
@@ -1114,6 +1252,17 @@ namespace SpinWheelApp
                         new DoubleAnimation(SlotScale[fromIdx], targetScale, dur) { EasingFunction = easing });
                     _slots[i].Root.BeginAnimation(UIElement.OpacityProperty,
                         new DoubleAnimation(SlotOpacity[fromIdx], targetOpacity, dur) { EasingFunction = easing });
+
+                    double slide = 46.0 * animDirection;
+                    _miniSlots[i].Frame.RenderTransform = _miniSlots[i].Scale;
+                    _miniSlots[i].Scale.BeginAnimation(ScaleTransform.ScaleXProperty,
+                        new DoubleAnimation(miniTargetScale * 0.72, miniTargetScale, dur) { EasingFunction = easing });
+                    _miniSlots[i].Scale.BeginAnimation(ScaleTransform.ScaleYProperty,
+                        new DoubleAnimation(miniTargetScale * 0.72, miniTargetScale, dur) { EasingFunction = easing });
+                    _miniSlots[i].Frame.BeginAnimation(Canvas.LeftProperty,
+                        new DoubleAnimation(_miniSlots[i].BaseX + slide, _miniSlots[i].BaseX, dur) { EasingFunction = easing });
+                    _miniSlots[i].Frame.BeginAnimation(UIElement.OpacityProperty,
+                        new DoubleAnimation(miniTargetOpacity * 0.35, miniTargetOpacity, dur) { EasingFunction = easing });
                 }
                 else
                 {
@@ -1125,6 +1274,15 @@ namespace SpinWheelApp
                     _slots[i].Scale.ScaleX = targetScale;
                     _slots[i].Scale.ScaleY = targetScale;
                     _slots[i].Root.Opacity = targetOpacity;
+
+                    _miniSlots[i].Scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                    _miniSlots[i].Scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                    _miniSlots[i].Frame.BeginAnimation(Canvas.LeftProperty, null);
+                    _miniSlots[i].Frame.BeginAnimation(UIElement.OpacityProperty, null);
+                    _miniSlots[i].Scale.ScaleX = miniTargetScale;
+                    _miniSlots[i].Scale.ScaleY = miniTargetScale;
+                    Canvas.SetLeft(_miniSlots[i].Frame, _miniSlots[i].BaseX);
+                    _miniSlots[i].Frame.Opacity = miniTargetOpacity;
                 }
             }
 

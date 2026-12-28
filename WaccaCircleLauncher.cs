@@ -510,7 +510,103 @@ namespace SpinWheelApp
             BuildVersionTabs();
             BuildRetourTab();
             BuildTrierTab();
+            BuildSettingsModeBadge();
             BuildEmptyOverlay();
+        }
+
+        // ==================================================================
+        // STEP 7.3 — Indicateur de mode d'entrée du sous-menu Réglages
+        // (IO4 / flèches SharpDX  vs  bague capacitive LilyConsole) +
+        // synchronisation best-effort des LED matérielles LilyConsole.
+        // ==================================================================
+        private Border _settingsModeHost;
+        private TextBlock _settingsModeBadge;
+        private bool _lilyRingActive;
+
+        /// <summary>
+        /// Pastille discrète (haut du disque, sous l'arche) affichée uniquement quand le
+        /// sous-menu Réglages est ouvert. Elle indique clairement la source de pilotage
+        /// active : "BAGUE LILYCONSOLE" (anneau capacitif) ou "IO4 · FLÈCHES" (SharpDX).
+        /// </summary>
+        private void BuildSettingsModeBadge()
+        {
+            _settingsModeBadge = new TextBlock
+            {
+                FontFamily = new FontFamily(string.IsNullOrWhiteSpace(ParamStoredInRam.FontFamily) ? "Arial" : ParamStoredInRam.FontFamily),
+                FontSize = 15,
+                FontWeight = FontWeights.Bold,
+                Foreground = Brushes.White,
+                TextAlignment = TextAlignment.Center,
+                Text = "IO4 · FLÈCHES"
+            };
+
+            _settingsModeHost = new Border
+            {
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(18, 6, 18, 6),
+                Background = new SolidColorBrush(Color.FromArgb(0xB0, 0x11, 0x07, 0x2A)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0xE0, 0xFF, 0x1E, 0x3C)),
+                BorderThickness = new Thickness(2),
+                Child = _settingsModeBadge,
+                Visibility = Visibility.Collapsed,
+                IsHitTestVisible = false
+            };
+            Place(_settingsModeHost, WaccaBackground.CenterX - 110, 150);
+            Panel.SetZIndex(_settingsModeHost, 150);
+            _sceneCanvas.Children.Add(_settingsModeHost);
+        }
+
+        /// <summary>
+        /// Bascule l'affichage du mode de pilotage du sous-menu Réglages et pousse l'état
+        /// LED correspondant sur la bague LilyConsole (best-effort, jamais bloquant).
+        /// </summary>
+        public void SetSettingsInputMode(bool lilyRing)
+        {
+            _lilyRingActive = lilyRing;
+            if (_settingsModeBadge == null) return;
+            _settingsModeBadge.Text = lilyRing ? "BAGUE LILYCONSOLE" : "IO4 · FLÈCHES";
+            Color accent = lilyRing ? Color.FromRgb(0x4B, 0xC8, 0xD3) : Color.FromRgb(0xFF, 0x1E, 0x3C);
+            var bb = _settingsModeHost.BorderBrush as SolidColorBrush;
+            if (bb != null && !bb.IsFrozen) bb.Color = accent;
+            SyncHardwareLed(true);
+        }
+
+        /// <summary>Affiche / masque la pastille de mode (et éteint la LED en fermant).</summary>
+        public void ShowSettingsModeBadge(bool visible)
+        {
+            if (_settingsModeHost != null)
+                _settingsModeHost.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            SyncHardwareLed(visible);
+        }
+
+        /// <summary>Hook appelé par WaccaCircle.cs quand l'anneau capacitif pilote le menu.</summary>
+        public void NotifyRingInput() { SetSettingsInputMode(true); }
+
+        /// <summary>Hook appelé par WaccaCircle.cs quand les flèches IO4 pilotent le menu.</summary>
+        public void NotifyArrowInput() { SetSettingsInputMode(false); }
+
+        /// <summary>
+        /// Meilleur effort : allume/éteint une LED d'état de la bague LilyConsole pour
+        /// refléter l'ouverture du sous-menu Réglages. Réflexion + try/catch pour que le
+        /// launcher ne dépende jamais fortement du type matériel (réf conditionnelle csproj).
+        /// </summary>
+        private void SyncHardwareLed(bool active)
+        {
+            try
+            {
+                Type t = Type.GetType("LilyConsole.LightController, LilyConsole");
+                if (t == null) return;
+                object ctl = t.GetProperty("Instance",
+                    System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)?.GetValue(null);
+                if (ctl == null) return;
+                string method = active ? "SetColorIntensity" : "LightReset";
+                System.Reflection.MethodInfo mi = t.GetMethod(method, new[] { typeof(int), typeof(int) })
+                                ?? t.GetMethod(method, new[] { typeof(int) });
+                if (mi == null) return;
+                if (mi.GetParameters().Length == 2) mi.Invoke(ctl, new object[] { 0, active ? 255 : 0 });
+                else mi.Invoke(ctl, new object[] { 0 });
+            }
+            catch { /* matériel absent : ignoré */ }
         }
 
         private void BuildMiniStrip()
@@ -1146,7 +1242,13 @@ namespace SpinWheelApp
         /// </summary>
         private void OpenSettingsSubmenu()
         {
-            try { OpenWheel(0); } catch { /* no-op si le menu n'est pas disponible */ }
+            try
+            {
+                OpenWheel(0);
+                ShowSettingsModeBadge(true);
+                SetSettingsInputMode(_lilyRingActive);
+            }
+            catch { /* no-op si le menu n'est pas disponible */ }
         }
 
         /// <summary>
@@ -2037,6 +2139,7 @@ namespace SpinWheelApp
             if (_wedgeMenu == null) return;
             ApplyWedgeChoice(_wedgeMenu.SelectedIndex);
             _wedgeMenu.Hide();
+            ShowSettingsModeBadge(false);
             if (_background != null) _background.SetArrowsVisible(true);
         }
 
@@ -2047,6 +2150,7 @@ namespace SpinWheelApp
             if (_wedgeMenu != null && _wedgeMenu.IsOpen)
             {
                 _wedgeMenu.Hide();
+                ShowSettingsModeBadge(false);
                 if (_background != null) _background.SetArrowsVisible(true);
             }
         }

@@ -1742,6 +1742,7 @@ namespace WaccaCircle
                                                         if (wheelOpen)
                                                         {
                                                             int d = (diff > 0) ? -1 : 1;
+                                                            SpinWheelApp.WaccaUi.Ui(() => mainWindow.NotifyRingInput());
                                                             SpinWheelApp.WaccaUi.Ui(() => mainWindow.WheelStep(d));
                                                         }
                                                         else if (diff > 0)
@@ -1785,7 +1786,7 @@ namespace WaccaCircle
                                     if (i == 7)
                                     {
                                         SpinWheelApp.WaccaUi.Ui(() => {
-                                            if (mainWindow.WheelIsOpen()) mainWindow.WheelStep(-1);
+                                            if (mainWindow.WheelIsOpen()) { mainWindow.NotifyArrowInput(); mainWindow.WheelStep(-1); }
                                             else { mainWindow.RotateLeft(); Console.WriteLine("Rotate left"); }
                                         });
                                     }
@@ -1811,7 +1812,7 @@ namespace WaccaCircle
                                     else if (i == 5)
                                     {
                                         SpinWheelApp.WaccaUi.Ui(() => {
-                                            if (mainWindow.WheelIsOpen()) mainWindow.WheelStep(1);
+                                            if (mainWindow.WheelIsOpen()) { mainWindow.NotifyArrowInput(); mainWindow.WheelStep(1); }
                                             else { mainWindow.RotateRight(); Console.WriteLine("Rotate right"); }
                                         });
                                     }

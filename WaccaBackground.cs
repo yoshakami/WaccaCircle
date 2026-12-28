@@ -588,12 +588,9 @@ namespace SpinWheelApp
         }
 
         // BuildSunburst() supprimé (STEP 2) : le sunburst rotatif 12 pointes + ellipse
-        // jaune centrale ne fait plus partie du décor vectoriel. Le pad « 決定 » est
-        // désormais redessiné par le launcher (pad magenta translucide, STEP 4).
-        private void BuildSunburst()
-        {
-            // no-op : conservé pour compatibilité d'appel.
-        }
+        // jaune centrale ne fait plus partie du décor vectoriel (aucun appel restant).
+        // Le pad « 決定 » est désormais redessiné par le launcher (pad magenta
+        // translucide, STEP 4).
 
         private void BuildRing()
         {

@@ -55,8 +55,8 @@ namespace SpinWheelApp
         private Border _highwayGlowLineTop;
         private Border _highwayGlowLineBottom;
 
-        private Canvas _sunburst;
-        private readonly RotateTransform _sunRot = new RotateTransform(0, 0, 0);
+        // Le sunburst rotatif (12 pointes + ellipse jaune centrale) a été supprimé :
+        // il est remplacé par le pad magenta « 決定 » translucide du launcher (STEP 4).
         private SolidColorBrush _stampBrush;
 
         private Canvas _marqueeClip;
@@ -91,7 +91,6 @@ namespace SpinWheelApp
             BuildGlow();
             BuildBottomDeck();
             BuildMarquee();
-            BuildSunburst();
             _root.Children.Add(_interior);
 
             BuildRing();
@@ -412,9 +411,11 @@ namespace SpinWheelApp
             Place(spectrumPill, 536, 733);
             deckHost.Children.Add(spectrumPill);
 
+            // STEP 2 : le footer était quasi opaque (0xF0 / 0xFA) et masquait le décor.
+            // On abaisse fortement l'alpha pour que la géométrie sous-jacente transparaisse.
             var footGrad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
-            footGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0xF0, 0x16, 0x0A, 0x36), 0.0));
-            footGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0xFA, 0x0B, 0x04, 0x1C), 1.0));
+            footGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0x6E, 0x16, 0x0A, 0x36), 0.0));
+            footGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0x8A, 0x0B, 0x04, 0x1C), 1.0));
             footGrad.Freeze();
 
             var footerRect = new Rectangle { Width = DesignW, Height = 200, Fill = footGrad };
@@ -434,8 +435,120 @@ namespace SpinWheelApp
             arcGeo.Freeze();
             deckHost.Children.Add(new Path { Data = arcGeo, Stroke = rimGrad, StrokeThickness = 3.0 });
 
+            BuildLowerHalfGeometry(deckHost);
+
             deckHost.CacheMode = new BitmapCache();
             _interior.Children.Add(deckHost);
+        }
+
+        /// <summary>
+        /// STEP 2 : prolonge la géométrie du décor (grille diagonale, petits carrés
+        /// évidés/translucides, diviseurs radiaux, symboles + et ×) sur toute la
+        /// moitié inférieure, dans les tons bleu-nuit (#101535 / #11072A / #0B0824),
+        /// plus les panneaux de trame (halftone) aux extrémités gauche/droite du bandeau.
+        /// Tout est gelé (Freeze) et non-hit-testable ; la couche garde son BitmapCache.
+        /// </summary>
+        private void BuildLowerHalfGeometry(Canvas host)
+        {
+            var navyLine = FreezeBrush(Color.FromArgb(0x2E, 0x10, 0x15, 0x35));
+            var navyLine2 = FreezeBrush(Color.FromArgb(0x26, 0x11, 0x07, 0x2A));
+            var deepLine = FreezeBrush(Color.FromArgb(0x22, 0x0B, 0x08, 0x24));
+            var squareFill = FreezeBrush(Color.FromArgb(0x18, 0x10, 0x15, 0x35));
+            var squareStroke = FreezeBrush(Color.FromArgb(0x3A, 0x2A, 0x3A, 0x6E));
+            var plusStroke = FreezeBrush(Color.FromArgb(0x33, 0x4B, 0xC8, 0xD3));
+            var crossStroke = FreezeBrush(Color.FromArgb(0x2B, 0xC8, 0x1E, 0xBA));
+
+            // --- grille diagonale (descend jusqu'en bas du disque) ---
+            for (int k = -14; k <= 14; k++)
+            {
+                double off = k * 62.0;
+                var g = new Line
+                {
+                    X1 = 500 + off - 260, Y1 = 700,
+                    X2 = 500 + off + 260, Y2 = 1000,
+                    Stroke = (k % 2 == 0) ? navyLine : navyLine2,
+                    StrokeThickness = 1.0,
+                    IsHitTestVisible = false
+                };
+                host.Children.Add(g);
+            }
+
+            // --- diviseurs radiaux depuis le centre vers la moitié inférieure ---
+            for (int i = 0; i < 12; i++)
+            {
+                double ang = (180.0 + i * (180.0 / 11.0)) * Math.PI / 180.0;
+                double dx = Math.Cos(ang), dy = Math.Sin(ang);
+                host.Children.Add(new Line
+                {
+                    X1 = CenterX + dx * 150.0, Y1 = CenterY + dy * 150.0,
+                    X2 = CenterX + dx * 440.0, Y2 = CenterY + dy * 440.0,
+                    Stroke = deepLine,
+                    StrokeThickness = 1.0,
+                    IsHitTestVisible = false
+                });
+            }
+
+            // --- petits carrés évidés / translucides éparpillés ---
+            int[] sqX = { 120, 196, 268, 340, 660, 732, 804, 880, 160, 840, 300, 700 };
+            int[] sqY = { 800, 838, 872, 906, 806, 842, 878, 902, 940, 946, 962, 958 };
+            int[] sqS = { 16, 12, 20, 14, 18, 12, 22, 14, 16, 12, 20, 16 };
+            for (int i = 0; i < sqX.Length; i++)
+            {
+                var sq = new Rectangle
+                {
+                    Width = sqS[i],
+                    Height = sqS[i],
+                    Fill = squareFill,
+                    Stroke = squareStroke,
+                    StrokeThickness = 1.0,
+                    IsHitTestVisible = false,
+                    RenderTransform = new RotateTransform(45, sqS[i] / 2.0, sqS[i] / 2.0)
+                };
+                Place(sq, sqX[i], sqY[i]);
+                host.Children.Add(sq);
+            }
+
+            // --- symboles + et × traversants ---
+            for (int i = 0; i < 8; i++)
+            {
+                double cx = 150 + i * 100.0;
+                double cy = 780 + (i % 3) * 62.0;
+                double s = 9.0;
+                bool isPlus = (i % 2 == 0);
+                var brush = isPlus ? plusStroke : crossStroke;
+                if (isPlus)
+                {
+                    host.Children.Add(new Line { X1 = cx - s, Y1 = cy, X2 = cx + s, Y2 = cy, Stroke = brush, StrokeThickness = 1.4, IsHitTestVisible = false });
+                    host.Children.Add(new Line { X1 = cx, Y1 = cy - s, X2 = cx, Y2 = cy + s, Stroke = brush, StrokeThickness = 1.4, IsHitTestVisible = false });
+                }
+                else
+                {
+                    host.Children.Add(new Line { X1 = cx - s, Y1 = cy - s, X2 = cx + s, Y2 = cy + s, Stroke = brush, StrokeThickness = 1.4, IsHitTestVisible = false });
+                    host.Children.Add(new Line { X1 = cx - s, Y1 = cy + s, X2 = cx + s, Y2 = cy - s, Stroke = brush, StrokeThickness = 1.4, IsHitTestVisible = false });
+                }
+            }
+
+            // --- panneaux de trame (halftone) aux extrémités du bandeau sombre ---
+            var dotBrush = FreezeBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF));
+            for (int side = 0; side < 2; side++)
+            {
+                double originX = (side == 0) ? 12.0 : 900.0;
+                for (int r = 0; r < 5; r++)
+                {
+                    for (int c = 0; c < 5; c++)
+                    {
+                        var dot = new Ellipse
+                        {
+                            Width = 3.2,
+                            Height = 3.2,
+                            Fill = dotBrush,
+                            IsHitTestVisible = false
+                        };
+                        Place(dot, originX + c * 8.0, 720 + r * 8.0);
+                        host.Children.Add(dot);
+                    }
+                }
+            }
         }
 
         private void BuildMarquee()
@@ -474,55 +587,12 @@ namespace SpinWheelApp
             _interior.Children.Add(_marqueeClip);
         }
 
+        // BuildSunburst() supprimé (STEP 2) : le sunburst rotatif 12 pointes + ellipse
+        // jaune centrale ne fait plus partie du décor vectoriel. Le pad « 決定 » est
+        // désormais redessiné par le launcher (pad magenta translucide, STEP 4).
         private void BuildSunburst()
         {
-            _sunburst = new Canvas { IsHitTestVisible = false };
-            const int spikes = 12;
-            const double rIn = 14.0, rOut = 32.0, w = 5.5;
-            _stampBrush = new SolidColorBrush(_stamp);
-
-            for (int i = 0; i < spikes; i++)
-            {
-                double a = i * (360.0 / spikes) * Math.PI / 180.0;
-                double dx = Math.Cos(a), dy = Math.Sin(a);
-                double px = -dy, py = dx;
-                _sunburst.Children.Add(new Polygon
-                {
-                    Points = new PointCollection
-                    {
-                        new Point(rIn * dx + px * w, rIn * dy + py * w),
-                        new Point(rOut * dx, rOut * dy),
-                        new Point(rIn * dx - px * w, rIn * dy - py * w)
-                    },
-                    Fill = _stampBrush
-                });
-            }
-
-            _sunburst.Children.Add(new Ellipse
-            {
-                Width = 24,
-                Height = 24,
-                Fill = FreezeBrush(Color.FromRgb(0xFF, 0xE0, 0x00)),
-                Stroke = FreezeBrush(Colors.White),
-                StrokeThickness = 1.5,
-                RenderTransform = new TranslateTransform(-12, -12)
-            });
-
-            Place(_sunburst, CenterX - 58, 862);
-            _sunburst.RenderTransform = _sunRot;
-            _sunburst.CacheMode = new BitmapCache();
-            _interior.Children.Add(_sunburst);
-
-            var label = new TextBlock
-            {
-                Text = "決定",
-                FontSize = 30,
-                FontWeight = FontWeights.Bold,
-                Foreground = FreezeBrush(Colors.White),
-                IsHitTestVisible = false
-            };
-            Place(label, CenterX - 18, 841);
-            _interior.Children.Add(label);
+            // no-op : conservé pour compatibilité d'appel.
         }
 
         private void BuildRing()
@@ -633,7 +703,6 @@ namespace SpinWheelApp
         {
             _isRunning = true;
             BeginLoop(_ringRot, RotateTransform.AngleProperty, 0, 360, RingSpeedSeconds);
-            BeginLoop(_sunRot, RotateTransform.AngleProperty, 0, 360, SunburstSpeedSeconds);
             BeginBreathe();
             Dispatcher.BeginInvoke(new Action(StartMarquee), System.Windows.Threading.DispatcherPriority.Loaded);
         }
@@ -642,7 +711,6 @@ namespace SpinWheelApp
         {
             _isRunning = false;
             _ringRot.BeginAnimation(RotateTransform.AngleProperty, null);
-            _sunRot.BeginAnimation(RotateTransform.AngleProperty, null);
             _glowScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
             _glowScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
             if (_glow != null)

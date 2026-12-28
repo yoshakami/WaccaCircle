@@ -675,6 +675,7 @@ namespace SpinWheelApp
             return a;
         }
 
+        // ÉTAPE 4 : pivots d'animation ancrés sur le moyeu (500, 510) — plus jamais (0,0).
         private static ScaleTransform EnsureScale(FrameworkElement el)
         {
             var st = el.RenderTransform as ScaleTransform;
@@ -685,6 +686,37 @@ namespace SpinWheelApp
                 el.RenderTransform = st;
             }
             return st;
+        }
+
+        // Pivot explicite (500, 510) pour les transformations du moyeu / de l'éventail.
+        private static ScaleTransform EnsureScaleAtHub(FrameworkElement el)
+        {
+            var st = el.RenderTransform as ScaleTransform;
+            if (st == null)
+            {
+                st = new ScaleTransform(1, 1);
+                el.RenderTransform = st;
+            }
+            return st;
+        }
+
+        private static void HubScaleTo(FrameworkElement el, double sx, double sy, int ms, int delayMs, EasingFunctionBase ease)
+        {
+            var st = EnsureScaleAtHub(el);
+            var ax = new DoubleAnimation(sx, TimeSpan.FromMilliseconds(ms))
+            {
+                BeginTime = TimeSpan.FromMilliseconds(delayMs),
+                FillBehavior = FillBehavior.HoldEnd
+            };
+            var ay = new DoubleAnimation(sy, TimeSpan.FromMilliseconds(ms))
+            {
+                BeginTime = TimeSpan.FromMilliseconds(delayMs),
+                FillBehavior = FillBehavior.HoldEnd
+            };
+            if (ease != null) { ax.EasingFunction = ease; ay.EasingFunction = ease; }
+            ax.Freeze(); ay.Freeze();
+            st.BeginAnimation(ScaleTransform.ScaleXProperty, ax);
+            st.BeginAnimation(ScaleTransform.ScaleYProperty, ay);
         }
 
         private static TranslateTransform EnsureTranslate(FrameworkElement el)
@@ -698,41 +730,52 @@ namespace SpinWheelApp
             return tt;
         }
 
-        /// <summary>Ouverture : ~400 ms / 12 images à 30 fps.</summary>
+        /// <summary>Ouverture : ~400 ms / 12 images à 30 fps. ÉTAPE 4 : tous les pivots
+        /// (moyeu, éventail, anneau) sont ancrés en (500, 510) — jamais en (0,0).</summary>
         private void PlayOpen()
         {
-            // 0–100 ms : voile 0 -> ~0.55, anneau magenta apparaît, drapeau « SET » sort (+X).
+            // 0–100 ms : voile violet 0 -> 0.72, anneau externe pop 0.82 -> 1.0 autour du moyeu,
+            // drapeau « SET » glisse de TranslateX(-24) -> 0.
             _veil.Opacity = 0;
-            _veil.BeginAnimation(OpacityProperty, DAnim(0.0, 0.92, 100, 0, EaseOut));
+            _veil.BeginAnimation(OpacityProperty, DAnim(0.0, 1.0, 100, 0, EaseOut));
 
-            _hub.Opacity = 0;
-            var hubScale = EnsureScale(_hub);
-            hubScale.ScaleX = 0.6; hubScale.ScaleY = 0.6;
-            _hub.BeginAnimation(OpacityProperty, DAnim(0.0, 1.0, 100, 0, EaseOut));
+            var hubScale = EnsureScaleAtHub(_hub);
+            hubScale.ScaleX = 0.82; hubScale.ScaleY = 0.82;
+            _hub.Opacity = 1.0;
+            HubScaleTo(_hub, 1.0, 1.0, 100, 0, EaseOut);
 
             var flagT = EnsureTranslate(_setFlag);
-            flagT.X = 120;
+            flagT.X = -24;
             _setFlag.Opacity = 0;
-            _setFlag.BeginAnimation(OpacityProperty, DAnim(0.0, 1.0, 90, 20, EaseOut));
-            flagT.BeginAnimation(TranslateTransform.XProperty, DAnim(120, 0, 140, 20, EaseOut));
+            _setFlag.BeginAnimation(OpacityProperty, DAnim(0.0, 1.0, 90, 0, EaseOut));
+            flagT.BeginAnimation(TranslateTransform.XProperty, DAnim(-24, 0, 100, 0, EaseOut));
 
-            // 100–250 ms : moyeu blanc 0.6 -> 1.0 (ease-out) + halo ; bandeau arrive du haut-droite.
-            hubScale.BeginAnimation(ScaleTransform.ScaleXProperty, DAnim(0.6, 1.0, 150, 100, EaseOut));
-            hubScale.BeginAnimation(ScaleTransform.ScaleYProperty, DAnim(0.6, 1.0, 150, 100, EaseOut));
+            // 100–250 ms : moyeu 0.62 -> 1.0 (CubicEase EaseOut) autour de (500,510) ;
+            // bandeau « Spécification de tri » glisse de +90 -> 0 avec opacité 0 -> 1.
+            _hub.Opacity = 0;
+            _hub.BeginAnimation(OpacityProperty, DAnim(0.0, 1.0, 100, 100, EaseOut));
+            HubScaleTo(_hub, 0.62, 0.62, 150, 100, EaseOut);
 
             _banner.Opacity = 0;
             var bannerT = EnsureTranslate(_banner);
-            bannerT.X = 220; bannerT.Y = -160;
-            _banner.BeginAnimation(OpacityProperty, DAnim(0.0, 1.0, 140, 110, EaseOut));
-            bannerT.BeginAnimation(TranslateTransform.XProperty, DAnim(220, 0, 150, 110, EaseOut));
-            bannerT.BeginAnimation(TranslateTransform.YProperty, DAnim(-160, 0, 150, 110, EaseOut));
+            bannerT.X = 90; bannerT.Y = 0;
+            _banner.BeginAnimation(OpacityProperty, DAnim(0.0, 1.0, 140, 100, EaseOut));
+            bannerT.BeginAnimation(TranslateTransform.XProperty, DAnim(90, 0, 150, 100, EaseOut));
 
-            // 250–400 ms : balayage CCW de l'éventail (opacité 0 -> 1), anneaux externes, ailes.
+            // 250–400 ms : l'éventail pivote de +55° -> 0° (anti-horaire, autour du moyeu)
+            // avec opacité 0 -> 1 ; la barre du quartier sélectionné s'étend (ScaleX 0.85 -> 1.0).
             _fan.Opacity = 0;
             var fanRot = EnsureRotate(_fan);
-            fanRot.Angle = 40;
+            fanRot.Angle = 55;
             _fan.BeginAnimation(OpacityProperty, DAnim(0.0, 1.0, 150, 250, EaseOut));
-            fanRot.BeginAnimation(RotateTransform.AngleProperty, DAnim(40, 0, 150, 250, EaseOut));
+            fanRot.BeginAnimation(RotateTransform.AngleProperty, DAnim(55, 0, 150, 250, EaseOut));
+
+            if (_highlight >= 0 && _highlight < _wedges.Count)
+            {
+                var bar = EnsureScale(_wedges[_highlight]);
+                bar.ScaleX = 0.85;
+                bar.BeginAnimation(ScaleTransform.ScaleXProperty, DAnim(0.85, 1.0, 150, 250, EaseOut));
+            }
 
             _defaultTab.Opacity = 0;
             _defaultTab.BeginAnimation(OpacityProperty, DAnim(0.0, 1.0, 120, 280, EaseOut));
@@ -756,57 +799,81 @@ namespace SpinWheelApp
             return rt;
         }
 
-        /// <summary>Pas / rotation : ~167 ms / 5 images à 30 fps.</summary>
+        /// <summary>Pas / rotation : ~167 ms / 5 images à 30 fps. ÉTAPE 4 : l'éventail est
+        /// INTERPOLÉ (QuarticEase EaseOut) autour de (500, 510) au lieu de « clapper » ; à
+        /// l'arrivée à 180° les ailes de la barre sombre clignotent (ScaleY 0.65 -> 1.0 sur
+        /// 120 ms) et le texte blanc apparaît en fondu rapide (60 ms) ; le drapeau « SET »
+        /// rebondit TranslateX(0 -> +10 -> 0) sur 160 ms.</summary>
         private void PlayStep()
         {
-            // L'éventail se recale nettement (ease-out) ; léger rebond du drapeau « SET ».
-            var fanRot = EnsureRotate(_fan);
-            fanRot.BeginAnimation(RotateTransform.AngleProperty, DAnim(0, 120, 0, EaseOut));
+            var quartic = new QuarticEase { EasingMode = EasingMode.EaseOut };
+            quartic.Freeze();
 
-            var hubScale = EnsureScale(_hub);
+            // Interpolation douce de la rotation de l'éventail autour du moyeu.
+            var fanRot = EnsureRotate(_fan);
+            fanRot.BeginAnimation(RotateTransform.AngleProperty, DAnim(0, 167, 0, quartic));
+
+            var hubScale = EnsureScaleAtHub(_hub);
             hubScale.BeginAnimation(ScaleTransform.ScaleXProperty, DAnim(1.0, 90, 0, EaseOut));
             hubScale.BeginAnimation(ScaleTransform.ScaleYProperty, DAnim(1.0, 90, 0, EaseOut));
 
-            // Flash de la barre centrale (l'opacité du coin surligné remonte brièvement).
+            // À l'arrivée : flash des ailes + texte blanc en fondu-snap.
             if (_highlight >= 0 && _highlight < _wedges.Count)
             {
                 var w = _wedges[_highlight];
                 w.Opacity = 0.35;
                 w.BeginAnimation(OpacityProperty, DAnim(0.35, 1.0, 60, 0, EaseOut));
+
+                var wingScale = EnsureScale(w);
+                wingScale.ScaleY = 0.65;
+                wingScale.BeginAnimation(ScaleTransform.ScaleYProperty, DAnim(0.65, 1.0, 120, 40, EaseOut));
             }
 
-            var flagScale = EnsureScale(_setFlag);
-            flagScale.BeginAnimation(ScaleTransform.ScaleXProperty, DAnim(1.18, 60, 0, EaseOut));
-            flagScale.BeginAnimation(ScaleTransform.ScaleYProperty, DAnim(1.18, 60, 0, EaseOut));
-            flagScale.BeginAnimation(ScaleTransform.ScaleXProperty, DAnim(1.0, 90, 60, EaseOut));
-            flagScale.BeginAnimation(ScaleTransform.ScaleYProperty, DAnim(1.0, 90, 60, EaseOut));
+            // Rebond du drapeau « SET » vers la droite (0 -> +10 -> 0 sur 160 ms).
+            var flagT = EnsureTranslate(_setFlag);
+            flagT.BeginAnimation(TranslateTransform.XProperty, DAnim(0, 10, 70, 0, EaseOut));
+            flagT.BeginAnimation(TranslateTransform.XProperty, DAnim(10, 0, 90, 70, EaseOut));
         }
 
         /// <summary>Confirmation / fermeture : ~433 ms / 13 images à 30 fps.</summary>
         private void PlayConfirmAndClose()
         {
-            // 0–67 ms : la pastille appliquée clignote en blanc.
+            // 0–67 ms : la pastille appliquée clignote en blanc (#FFFFFF 0 -> 0.9 -> 0), puis
+            // son contenu (couleur + libellé) est mis à jour vers le nouveau mode de tri.
             if (_pill != null)
             {
-                _pill.BeginAnimation(OpacityProperty, DAnim(1.0, 0.15, 33, 0, EaseIn));
-                _pill.BeginAnimation(OpacityProperty, DAnim(0.15, 1.0, 34, 33, EaseOut));
+                var flash = new Border
+                {
+                    Width = 200,
+                    Height = 42,
+                    CornerRadius = new CornerRadius(21),
+                    Background = B(Colors.White),
+                    IsHitTestVisible = false
+                };
+                Place(flash, HubX - 100, 516 - 21);
+                _hub.Children.Add(flash);
+                flash.BeginAnimation(OpacityProperty, DAnim(0.0, 0.9, 33, 0, EaseIn));
+                flash.BeginAnimation(OpacityProperty, DAnim(0.9, 0.0, 34, 33, EaseOut));
             }
 
-            // 67–200 ms : l'éventail tombe vers le bas (CW) et s'efface, voile/bandeau s'estompent.
+            // 67–200 ms : l'éventail tombe vers le bas (CW 0° -> +45°) et s'efface, voile/bandeau
+            // s'estompent pour révéler le carrousel réellement re-trié en dessous.
             var fanRot = EnsureRotate(_fan);
-            fanRot.BeginAnimation(RotateTransform.AngleProperty, DAnim(0, -45, 133, 67, EaseIn));
+            fanRot.BeginAnimation(RotateTransform.AngleProperty, DAnim(0, 45, 133, 67, EaseIn));
             _fan.BeginAnimation(OpacityProperty, DAnim(1.0, 0.0, 133, 67, EaseIn));
 
             _banner.BeginAnimation(OpacityProperty, DAnim(1.0, 0.0, 133, 67, EaseIn));
-            _veil.BeginAnimation(OpacityProperty, DAnim(0.92, 0.0, 150, 100, EaseIn));
+            _veil.BeginAnimation(OpacityProperty, DAnim(1.0, 0.0, 150, 100, EaseIn));
             _defaultTab.BeginAnimation(OpacityProperty, DAnim(1.0, 0.0, 100, 67, EaseIn));
             _okPad.BeginAnimation(OpacityProperty, DAnim(1.0, 0.0, 100, 67, EaseIn));
             _setFlag.BeginAnimation(OpacityProperty, DAnim(1.0, 0.0, 100, 67, EaseIn));
 
-            // 200–433 ms : le disque montre la nouvelle pastille puis rétrécit/s'efface.
-            var hubScale = EnsureScale(_hub);
-            hubScale.BeginAnimation(ScaleTransform.ScaleXProperty, DAnim(1.0, 0.4, 150, 250, EaseIn));
-            hubScale.BeginAnimation(ScaleTransform.ScaleYProperty, DAnim(1.0, 0.4, 150, 250, EaseIn));
+            // 200–433 ms : le moyeu blanc + la pastille fraîchement appliquée restent centrés
+            // en (500,510) ~140 ms au-dessus du carrousel, puis rétrécissent 1.0 -> 0.35 et
+            // s'effacent 1 -> 0 pile dans le moyeu.
+            var hubScale = EnsureScaleAtHub(_hub);
+            hubScale.BeginAnimation(ScaleTransform.ScaleXProperty, DAnim(1.0, 0.35, 150, 250, EaseIn));
+            hubScale.BeginAnimation(ScaleTransform.ScaleYProperty, DAnim(1.0, 0.35, 150, 250, EaseIn));
             _hub.BeginAnimation(OpacityProperty, DAnim(1.0, 0.0, 150, 283, EaseIn));
 
             ScheduleCollapse(433);
@@ -820,9 +887,9 @@ namespace SpinWheelApp
             _defaultTab.BeginAnimation(OpacityProperty, DAnim(1.0, 0.0, 120, 0, EaseIn));
             _okPad.BeginAnimation(OpacityProperty, DAnim(1.0, 0.0, 120, 0, EaseIn));
             _setFlag.BeginAnimation(OpacityProperty, DAnim(1.0, 0.0, 120, 0, EaseIn));
-            _veil.BeginAnimation(OpacityProperty, DAnim(0.92, 0.0, 160, 0, EaseIn));
+            _veil.BeginAnimation(OpacityProperty, DAnim(1.0, 0.0, 160, 0, EaseIn));
 
-            var hubScale = EnsureScale(_hub);
+            var hubScale = EnsureScaleAtHub(_hub);
             hubScale.BeginAnimation(ScaleTransform.ScaleXProperty, DAnim(1.0, 0.4, 160, 0, EaseIn));
             hubScale.BeginAnimation(ScaleTransform.ScaleYProperty, DAnim(1.0, 0.4, 160, 0, EaseIn));
             _hub.BeginAnimation(OpacityProperty, DAnim(1.0, 0.0, 160, 0, EaseIn));

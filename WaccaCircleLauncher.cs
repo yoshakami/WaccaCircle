@@ -1633,7 +1633,9 @@ namespace SpinWheelApp
                     if (_sortOverlay != null) _sortOverlay.SetApplied(ParamStoredInRam.SortDefault);
                 };
                 Place(_sortOverlay, 0, 0);
-                Panel.SetZIndex(_sortOverlay, 300);
+                // ÉTAPE 3 : l'overlay de tri doit être AU-DESSUS de TOUT (y compris le sous-menu
+                // Réglages à ZIndex 500) -> ZIndex 600.
+                Panel.SetZIndex(_sortOverlay, 600);
                 _sceneCanvas.Children.Add(_sortOverlay);
             }
             _sortOverlay.Show(ParamStoredInRam.SortMode);

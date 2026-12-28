@@ -81,11 +81,20 @@ namespace SpinWheelApp
         public bool IsOpen { get; private set; }
         public int HighlightedIndex { get { return _highlight; } }
 
+        // ---- Géométrie du moyeu (ÉTAPE 3) : centre EXACT (500, 510) dans l'espace 1000x1000.
+        // Rayons : anneau chaud magenta 148, intervalle sombre 141, anneau cyan 135, disque blanc 130.
+        private const double HubX = 500.0;
+        private const double HubY = 510.0;
+        private const double RingHot = 148.0;
+        private const double RingGap = 141.0;
+        private const double RingCyan = 135.0;
+        private const double DiscR = 130.0;
+
         // ---- Éléments animés conservés ----------------------------------------------
         private readonly Canvas _root = new Canvas { Width = 1000, Height = 1000 };
         private Border _veil;
         private Canvas _banner;
-        private Grid _hub;
+        private Canvas _hub;
         private Canvas _fan;
         private Border _setFlag;
         private Border _okPad;
@@ -120,7 +129,7 @@ namespace SpinWheelApp
             {
                 Width = 1000,
                 Height = 1000,
-                Background = BA(0x8C, Color.FromRgb(0x45, 0x03, 0xBA))
+                Background = BA(0xB8, Color.FromRgb(0x45, 0x03, 0xBA))
             };
             _veil.MouseLeftButtonUp += (s, e) => { if (Cancelled != null) Cancelled(); };
             _root.Children.Add(_veil);
@@ -133,16 +142,16 @@ namespace SpinWheelApp
             BuildOkPad();
         }
 
-        // Bandeau incliné « Spécification de tri » (haut-droite au-dessus du disque).
+        // Bandeau incliné « Spécification de tri » (ÉTAPE 3 : Left=450, Top=258, 360x44, texte cyan-blanc vif).
         private void BuildBanner()
         {
-            _banner = new Canvas { Width = 470, Height = 74, IsHitTestVisible = false };
+            _banner = new Canvas { Width = 360, Height = 44, IsHitTestVisible = false };
 
             var body = new Polygon
             {
                 Points = new PointCollection
                 {
-                    new Point(0, 18), new Point(470, 0), new Point(470, 58), new Point(24, 74)
+                    new Point(0, 10), new Point(360, 0), new Point(360, 36), new Point(14, 44)
                 }
             };
             var g = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
@@ -155,79 +164,88 @@ namespace SpinWheelApp
             var txt = new TextBlock
             {
                 Text = "Spécification de tri",
-                FontSize = 26,
+                FontSize = 22,
                 FontWeight = FontWeights.Bold,
-                Foreground = B(Color.FromRgb(0x3C, 0x29, 0xB6)),
+                Foreground = B(Color.FromRgb(0xA8, 0xF3, 0xFF)),
                 IsHitTestVisible = false
             };
-            // Contour biseauté clair (lettrage en relief).
+            // Halo cyan doux derrière le lettrage pour qu'il se détache nettement du violet sombre.
             var halo = new TextBlock
             {
                 Text = txt.Text,
                 FontSize = txt.FontSize,
                 FontWeight = txt.FontWeight,
-                Foreground = BA(0xE0, Color.FromRgb(0x9C, 0xF2, 0xFF)),
+                Foreground = BA(0x66, Color.FromRgb(0x40, 0xBF, 0xF3)),
                 IsHitTestVisible = false
             };
-            Place(halo, 26, 22);
-            Place(txt, 24, 20);
+            Place(halo, 21, 11);
+            Place(txt, 20, 10);
             _banner.Children.Add(halo);
             _banner.Children.Add(txt);
 
-            Place(_banner, 470, 120);
+            Place(_banner, 450, 258);
             _root.Children.Add(_banner);
         }
 
-        // Disque central : anneaux + face + bandeau « Trier » + légende + pastille appliquée.
+        // Disque central (ÉTAPE 3) : ancré EXACTEMENT en (500, 510) via un Canvas 1000x1000
+        // (plus de HorizontalAlignment.Center sur un Canvas qui ignore l'alignement).
+        // Rayons : anneau chaud magenta 148, intervalle sombre 141, anneau cyan 135, disque blanc 130.
         private void BuildHub()
         {
-            _hub = new Grid
-            {
-                Width = 360,
-                Height = 360,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                RenderTransformOrigin = new Point(0.5, 0.5)
-            };
+            _hub = new Canvas { Width = 1000, Height = 1000, IsHitTestVisible = false };
+            Place(_hub, 0, 0);
 
-            // Anneau externe magenta chaud.
-            _hub.Children.Add(new Ellipse
+            // Anneau externe magenta chaud (r=148).
+            var ringHot = new Ellipse
             {
-                Width = 360,
-                Height = 360,
+                Width = RingHot * 2,
+                Height = RingHot * 2,
                 Fill = B(Color.FromRgb(0xCA, 0x0B, 0xAA))
-            });
-            // Anneau de séparation sombre.
-            _hub.Children.Add(new Ellipse
+            };
+            Place(ringHot, HubX - RingHot, HubY - RingHot);
+            _hub.Children.Add(ringHot);
+
+            // Anneau de séparation sombre (r=141).
+            var ringGap = new Ellipse
             {
-                Width = 330,
-                Height = 330,
-                Fill = B(Color.FromRgb(0x39, 0x00, 0x55)),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            // Anneau cyan lumineux interne.
-            _hub.Children.Add(new Ellipse
+                Width = RingGap * 2,
+                Height = RingGap * 2,
+                Fill = B(Color.FromRgb(0x39, 0x00, 0x55))
+            };
+            Place(ringGap, HubX - RingGap, HubY - RingGap);
+            _hub.Children.Add(ringGap);
+
+            // Anneau cyan lumineux interne (r=135, contour 6).
+            var ringCyan = new Ellipse
             {
-                Width = 314,
-                Height = 314,
+                Width = RingCyan * 2,
+                Height = RingCyan * 2,
                 Stroke = B(Color.FromRgb(0x4B, 0xC8, 0xD3)),
                 StrokeThickness = 6,
-                Fill = B(Color.FromRgb(0x2C, 0x00, 0x41)),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            // Face blanche.
-            _hub.Children.Add(new Ellipse
+                Fill = B(Color.FromRgb(0x2C, 0x00, 0x41))
+            };
+            Place(ringCyan, HubX - RingCyan, HubY - RingCyan);
+            _hub.Children.Add(ringCyan);
+
+            // Face blanche (r=130) + masque circulaire pour que le bandeau « Trier »
+            // n'accroche JAMAIS hors du disque.
+            var disc = new Grid
             {
-                Width = 300,
-                Height = 300,
+                Width = DiscR * 2,
+                Height = DiscR * 2,
+                ClipToBounds = true
+            };
+            disc.Clip = new EllipseGeometry(new Point(DiscR, DiscR), DiscR, DiscR);
+            disc.Children.Add(new Ellipse
+            {
+                Width = DiscR * 2,
+                Height = DiscR * 2,
                 Fill = B(Color.FromRgb(0xFF, 0xFF, 0xFF)),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             });
 
-            // Bandeau supérieur incurvé magenta « Trier ».
+            // Bandeau supérieur incurvé magenta « Trier » (rogné par le masque circulaire).
             var header = new Border
             {
                 Width = 210,
@@ -236,7 +254,7 @@ namespace SpinWheelApp
                 Background = B(Color.FromRgb(0xC8, 0x1E, 0xBA)),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, 26, 0, 0)
+                Margin = new Thickness(0, 14, 0, 0)
             };
             header.Child = new TextBlock
             {
@@ -247,46 +265,56 @@ namespace SpinWheelApp
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            _hub.Children.Add(header);
+            disc.Children.Add(header);
+            Place(disc, HubX - DiscR, HubY - DiscR);
+            _hub.Children.Add(disc);
 
-            // Pastille « appliquée » (State 3) — mise à jour par UpdateAppliedPill().
+            // Pastille « appliquée » (State 3) — indépendante du quartier survolé, mise à jour
+            // par UpdateAppliedPill(). ÉTAPE 3 : centrée horizontalement en (500, 516), 200x42,
+            // coins arrondis 21, bordure blanche + halo coloré doux.
             _pill = new Border
             {
-                Width = 210,
-                Height = 52,
-                CornerRadius = new CornerRadius(26),
+                Width = 200,
+                Height = 42,
+                CornerRadius = new CornerRadius(21),
                 BorderBrush = B(Colors.White),
-                BorderThickness = new Thickness(3),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
+                BorderThickness = new Thickness(2.5)
             };
             _pillText = new TextBlock
             {
-                FontSize = 18,
+                FontSize = 16,
                 FontWeight = FontWeights.Bold,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
             _pill.Child = _pillText;
+            Place(_pill, HubX - 100, 516 - 21);
             _hub.Children.Add(_pill);
 
-            // Légende grise en bas du disque.
+            // Légende grise en bas du disque (ÉTAPE 3 : largeur 196, retour à la ligne forcé,
+            // centré, 11.5 px, Left = 500-98, Top = 560 -> les 2 lignes tiennent dans le disque).
             var caption = new TextBlock
             {
                 Text = "Vous pouvez trier en « déterminant » l'élément.",
-                FontSize = 12.5,
+                Width = 196,
+                FontSize = 11.5,
                 Foreground = B(Color.FromRgb(0x65, 0x64, 0x65)),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(0, 0, 0, 40),
+                TextWrapping = TextWrapping.Wrap,
                 TextAlignment = TextAlignment.Center
             };
+            Place(caption, HubX - 98, 560);
             _hub.Children.Add(caption);
 
             _root.Children.Add(_hub);
         }
 
-        // Éventail radial des 4 options (gauche). Le surligné est à 9 h (180°).
+        // Éventail radial des 4 options (gauche). ÉTAPE 3 : les 4 quartiers sont TOUJOURS rendus
+        // simultanément, disposés radialement autour de (HubX=500, HubY=510). Le quartier actif
+        // est toujours à 180° (9 h, horizontal) ; les 3 autres s'épanouissent le long de l'arc
+        // gauche haut/bas par pas de 26° (ex. index0 actif -> 1,2,3 à 154°,128°,102° ; index3
+        // actif -> 2,1,0 à 206°,232°,258°). L'éventail est placé DERRIÈRE le moyeu blanc.
+        private const double FanStepDeg = 26.0;
+
         private void BuildFan()
         {
             _fan = new Canvas { Width = 1000, Height = 1000, IsHitTestVisible = false };
@@ -299,11 +327,47 @@ namespace SpinWheelApp
             _root.Children.Add(_fan);
         }
 
+        // Position angulaire d'un quartier i selon le quartier actuellement surligné.
+        // L'actif est à 180° ; les suivants sont décalés cycliquement de +/-26° en alternant
+        // haut/bas de l'arc (correspond au balayage de la vidéo de référence).
+        private double WedgeAngle(int index)
+        {
+            int n = SortKeys.Length;
+            int rel = ((_highlight - index) % n + n) % n; // 0 = actif
+            if (rel == 0) return 180.0;
+            // rel 1..3 : on alterne de part et d'autre de l'horizontale en s'éloignant.
+            int step = (rel + 1) / 2;
+            bool upper = (rel % 2) == 1; // 1 -> haut, 2 -> bas, 3 -> haut (poussé plus loin)
+            double delta = step * FanStepDeg;
+            return upper ? 180.0 - delta : 180.0 + delta;
+        }
+
+        // Positionne/repositionne chaque quartier sur son arc (rotation autour du moyeu).
+        private void LayoutFan()
+        {
+            for (int i = 0; i < _wedges.Count; i++)
+            {
+                var c = _wedges[i];
+                double ang = WedgeAngle(i);
+                var rt = c.RenderTransform as RotateTransform;
+                if (rt == null)
+                {
+                    rt = new RotateTransform(0, HubX, HubY);
+                    c.RenderTransform = rt;
+                }
+                rt.CenterX = HubX;
+                rt.CenterY = HubY;
+                rt.Angle = ang - 180.0; // le quartier est dessiné pointant vers 9 h (180°)
+                c.Opacity = 1.0;         // ÉTAPE 3 : les 4 quartiers sont toujours visibles
+            }
+        }
+
         private Canvas BuildWedge(int index)
         {
             var c = new Canvas { Width = 1000, Height = 1000, IsHitTestVisible = false };
 
-            // Corps du coin : quadrilatère pointant vers la gauche (9 h) par défaut.
+            // Corps du coin : quadrilatère pointant vers la gauche (9 h) par défaut,
+            // sa pointe externe (x=120) frôlant l'anneau magenta (bord gauche du moyeu = 352).
             var body = new Polygon
             {
                 Name = "body",
@@ -382,7 +446,7 @@ namespace SpinWheelApp
                 VerticalAlignment = VerticalAlignment.Center
             };
             _setFlag.MouseLeftButtonUp += (s, e) => Confirm();
-            Place(_setFlag, 700, 470);
+            Place(_setFlag, 626, 432);
             _root.Children.Add(_setFlag);
         }
 
@@ -427,7 +491,7 @@ namespace SpinWheelApp
                 RefreshStates();
                 if (DefaultRequested != null) DefaultRequested();
             };
-            Place(_defaultTab, 954, 390);
+            Place(_defaultTab, 910 - 22, 515 - 59);
             _root.Children.Add(_defaultTab);
         }
 
@@ -452,7 +516,7 @@ namespace SpinWheelApp
                 VerticalAlignment = VerticalAlignment.Center
             };
             _okPad.MouseLeftButtonUp += (s, e) => Confirm();
-            Place(_okPad, 425, 872);
+            Place(_okPad, 500 - 80, 868 - 23);
             _root.Children.Add(_okPad);
         }
 

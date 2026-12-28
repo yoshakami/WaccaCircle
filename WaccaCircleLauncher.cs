@@ -286,18 +286,25 @@ namespace SpinWheelApp
         // STEP 3 : horloge de pulsation ambiante partagée. La frontière verte citron de la
         // carte centrale pulse #8ACD0D <-> #90FF18 ; les pads de l'ÉTAPE 4 s'y synchronisent
         // en enregistrant leur SolidColorBrush via RegisterPulseBrush(...).
-        private readonly List<SolidColorBrush> _pulseBrushes = new List<SolidColorBrush>();
+        // Chaque pinceau pulse vers SA propre couleur de crête (défaut : crête partagée
+        // #90FF18 pour la frontière citron de la carte centrale et les pads STEP 4).
+        private readonly List<KeyValuePair<SolidColorBrush, Color>> _pulseBrushes =
+            new List<KeyValuePair<SolidColorBrush, Color>>();
         private Storyboard _pulseClock;
         private const double PulsePeriodSeconds = 2.4;
 
+        // Crête ambiante par défaut (STEP 3 : frontière verte citron de la carte centrale).
+        private static readonly Color DefaultPulsePeak = Color.FromRgb(0x90, 0xFF, 0x18);
+
         /// <summary>
-        /// Enregistre un pinceau pour qu'il pulse en #8ACD0D &lt;-&gt; #90FF18 avec l'horloge
+        /// Enregistre un pinceau pour qu'il pulse vers sa couleur de crête avec l'horloge
         /// ambiante partagée (STEP 3/4). Démarre l'horloge à la première inscription.
+        /// Sans crête explicite, cycle #8ACD0D &lt;-&gt; #90FF18.
         /// </summary>
-        private void RegisterPulseBrush(SolidColorBrush brush)
+        private void RegisterPulseBrush(SolidColorBrush brush, Color peak)
         {
             if (brush == null || brush.IsFrozen) return;
-            _pulseBrushes.Add(brush);
+            _pulseBrushes.Add(new KeyValuePair<SolidColorBrush, Color>(brush, peak));
             StartPulseClock();
         }
 
@@ -306,8 +313,17 @@ namespace SpinWheelApp
         /// </summary>
         private SolidColorBrush MakePulseBrush(Color baseColor)
         {
+            return MakePulseBrush(baseColor, DefaultPulsePeak);
+        }
+
+        /// <summary>
+        /// Crée un pinceau NON-gelé pulsant baseColor &lt;-&gt; peakColor sur la même horloge
+        /// partagée (mêmes phase/période => pads synchronisés, crêtes distinctes par pad).
+        /// </summary>
+        private SolidColorBrush MakePulseBrush(Color baseColor, Color peakColor)
+        {
             var b = new SolidColorBrush(baseColor);
-            RegisterPulseBrush(b);
+            RegisterPulseBrush(b, peakColor);
             return b;
         }
 
@@ -318,16 +334,19 @@ namespace SpinWheelApp
                 Duration = TimeSpan.FromSeconds(PulsePeriodSeconds),
                 RepeatBehavior = RepeatBehavior.Forever
             };
-            foreach (var b in _pulseBrushes)
+            foreach (var pair in _pulseBrushes)
             {
+                var b = pair.Key;
+                var peak = pair.Value;
+                var baseColor = b.Color;
                 var a = new ColorAnimationUsingKeyFrames
                 {
                     Duration = TimeSpan.FromSeconds(PulsePeriodSeconds),
                     RepeatBehavior = RepeatBehavior.Forever
                 };
-                a.KeyFrames.Add(new LinearColorKeyFrame(Color.FromRgb(0x8A, 0xCD, 0x0D), KeyTime.FromTimeSpan(TimeSpan.FromSeconds(0.0))));
-                a.KeyFrames.Add(new LinearColorKeyFrame(Color.FromRgb(0x90, 0xFF, 0x18), KeyTime.FromTimeSpan(TimeSpan.FromSeconds(PulsePeriodSeconds * 0.5))));
-                a.KeyFrames.Add(new LinearColorKeyFrame(Color.FromRgb(0x8A, 0xCD, 0x0D), KeyTime.FromTimeSpan(TimeSpan.FromSeconds(PulsePeriodSeconds))));
+                a.KeyFrames.Add(new LinearColorKeyFrame(baseColor, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(0.0))));
+                a.KeyFrames.Add(new LinearColorKeyFrame(peak, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(PulsePeriodSeconds * 0.5))));
+                a.KeyFrames.Add(new LinearColorKeyFrame(baseColor, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(PulsePeriodSeconds))));
                 Storyboard.SetTarget(a, b);
                 Storyboard.SetTargetProperty(a, new PropertyPath(SolidColorBrush.ColorProperty));
                 clock.Children.Add(a);
@@ -1005,13 +1024,15 @@ namespace SpinWheelApp
         private void BuildArrowWedges()
         {
             BuildArrowWedge(196, 812, false, RotateLeft,
-                Color.FromRgb(0x8A, 0xCD, 0x0D), Color.FromRgb(0x88, 0xCF, 0x0C), Color.FromRgb(0x48, 0xF1, 0x4D));
+                Color.FromRgb(0x8A, 0xCD, 0x0D), Color.FromRgb(0x88, 0xCF, 0x0C), Color.FromRgb(0x48, 0xF1, 0x4D),
+                Color.FromRgb(0x90, 0xFF, 0x18));
             BuildArrowWedge(700, 812, true, RotateRight,
-                Color.FromRgb(0x8F, 0xC9, 0x11), Color.FromRgb(0x86, 0xCB, 0x14), Color.FromRgb(0x48, 0xF1, 0x4D));
+                Color.FromRgb(0x8F, 0xC9, 0x11), Color.FromRgb(0x86, 0xCB, 0x14), Color.FromRgb(0x48, 0xF1, 0x4D),
+                Color.FromRgb(0x6A, 0xF6, 0x37));
         }
 
         private void BuildArrowWedge(double x, double y, bool right, Action onClick,
-            Color core, Color edge, Color dim)
+            Color core, Color edge, Color dim, Color peak)
         {
             var host = new Canvas { Width = 150, Height = 110, IsHitTestVisible = false };
 

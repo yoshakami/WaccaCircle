@@ -336,6 +336,7 @@ namespace SpinWheelApp
         private bool _isClosing = false;
         private bool _isRotating = false;
         private int _catalogIndex = 0;
+        private WaccaSortOverlay _sortOverlay;
 
         private static readonly Color GamesAccent = Color.FromRgb(0xB8, 0xFF, 0x26);
         private static readonly Color WaccaAccent = Color.FromRgb(0xFF, 0x2D, 0x8F);
@@ -1446,7 +1447,32 @@ namespace SpinWheelApp
         /// </summary>
         private void OpenSortOverlay()
         {
-            try { OpenWheel(0); } catch { /* no-op */ }
+            if (_sortOverlay == null)
+            {
+                _sortOverlay = new WaccaSortOverlay
+                {
+                    Width = 1000,
+                    Height = 1000
+                };
+                _sortOverlay.Confirmed += OnSortOverlayConfirmed;
+                _sortOverlay.Cancelled += CloseSortOverlay;
+                _sortOverlay.DefaultRequested += () => { if (_sortOverlay != null) _sortOverlay.SetApplied(ParamStoredInRam.SortDefault); };
+                Place(_sortOverlay, 0, 0);
+                Panel.SetZIndex(_sortOverlay, 300);
+                _sceneCanvas.Children.Add(_sortOverlay);
+            }
+            _sortOverlay.Show(ParamStoredInRam.SortMode);
+        }
+
+        private void CloseSortOverlay()
+        {
+            if (_sortOverlay != null) _sortOverlay.Hide();
+        }
+
+        private void OnSortOverlayConfirmed(string mode)
+        {
+            SetSortMode(mode, true);
+            CloseSortOverlay();
         }
 
         private void UpdateSwitchVisual()

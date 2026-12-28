@@ -113,6 +113,7 @@
     <Compile Include="WaccaBackground.cs" />
     <Compile Include="WaccaCircleLauncher.cs" />
     <Compile Include="WaccaWedgeMenu.cs" />
+    <Compile Include="WaccaSortOverlay.cs" />
     <Compile Include="WaccaMenuData.cs" />
     <Compile Include="WaccaTable.cs" />
     <!-- Décommenter si tu veux aussi compiler les autres menus :

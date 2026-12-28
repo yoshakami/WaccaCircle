@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Media;
@@ -106,14 +107,31 @@ namespace SpinWheelApp
         public string Title { get; set; }
         public string Description { get; set; }
         public int AppNumber { get; set; }
+
+        /// <summary>Métadonnée optionnelle "version" ("" = non renseignée, triée en dernier).</summary>
+        [JsonProperty("version", NullValueHandling = NullValueHandling.Ignore)]
+        public string Version { get; set; }
+
+        /// <summary>Métadonnée optionnelle "group_id" ("" = non renseigné, trié en dernier).</summary>
+        [JsonProperty("group_id", NullValueHandling = NullValueHandling.Ignore)]
+        public string GroupId { get; set; }
     }
 
+    /// <summary>Racine du JSON "WaccaCircleLauncher.json" (aka ParamWrittenInTheJson).</summary>
     public class LauncherConfigJson
     {
         public Dictionary<string, GameEntry> Games { get; set; }
         public Dictionary<string, GameEntry> Wacca { get; set; }
         public string FontFamily { get; set; }
         public string WaccaReversePath { get; set; }
+
+        /// <summary>"default" | "title" | "version" | "group"</summary>
+        [JsonProperty("sort_mode")]
+        public string SortMode { get; set; }
+
+        /// <summary>true = rouvre directement sur le dossier Wacca, false = Games.</summary>
+        [JsonProperty("is_wacca_mode")]
+        public bool IsWaccaMode { get; set; }
     }
 
     public static class ParamStoredInRam
@@ -128,6 +146,52 @@ namespace SpinWheelApp
         public static Dictionary<string, GameEntry> WaccaEntries =
             new Dictionary<string, GameEntry>(StringComparer.OrdinalIgnoreCase);
         public static string WaccaReversePath = null;
+
+        /// <summary>Mode de tri persisté : "default" | "title" | "version" | "group".</summary>
+        public static string SortMode = "default";
+        /// <summary>Dernier menu ouvert : true = Wacca, false = Games.</summary>
+        public static bool IsWaccaMode = false;
+
+        public const string SortDefault = "default";
+        public const string SortTitle = "title";
+        public const string SortVersion = "version";
+        public const string SortGroup = "group";
+
+        /// <summary>Libellés français des 4 modes de tri (dans l'ordre du éventail "Trier").</summary>
+        public static readonly string[] SortLabels =
+        {
+            "Ordre par défaut", "Trier par version", "Trier par groupe", "Trier par titre"
+        };
+
+        /// <summary>Clés JSON correspondantes, même ordre que SortLabels.</summary>
+        public static readonly string[] SortKeys =
+        {
+            SortDefault, SortVersion, SortGroup, SortTitle
+        };
+
+        public static string NormalizeSortMode(string mode)
+        {
+            if (!string.IsNullOrWhiteSpace(mode))
+            {
+                for (int i = 0; i < SortKeys.Length; i++)
+                    if (string.Equals(SortKeys[i], mode.Trim(), StringComparison.OrdinalIgnoreCase))
+                        return SortKeys[i];
+            }
+            return SortDefault;
+        }
+
+        public static int SortModeToIndex(string mode)
+        {
+            for (int i = 0; i < SortKeys.Length; i++)
+                if (string.Equals(SortKeys[i], mode, StringComparison.OrdinalIgnoreCase)) return i;
+            return 0;
+        }
+
+        public static string IndexToSortMode(int index)
+        {
+            if (index < 0 || index >= SortKeys.Length) return SortDefault;
+            return SortKeys[index];
+        }
     }
 
     public partial class MainWindow : Window
@@ -157,6 +221,8 @@ namespace SpinWheelApp
             public string Title;
             public string Description;
             public int AppNumber;
+            public string Version;
+            public string GroupId;
             public BitmapSource Thumbnail;
         }
 
@@ -263,7 +329,7 @@ namespace SpinWheelApp
 
             Loaded += (s, e) =>
             {
-                LoadFolder(false);
+                LoadFolder(ParamStoredInRam.IsWaccaMode);
                 if (_bgm != null && _bgm.Source != null)
                     _bgm.Play();
             };
@@ -284,7 +350,9 @@ namespace SpinWheelApp
                     Games = new Dictionary<string, GameEntry>(ParamStoredInRam.GamesEntries, StringComparer.OrdinalIgnoreCase),
                     Wacca = new Dictionary<string, GameEntry>(ParamStoredInRam.WaccaEntries, StringComparer.OrdinalIgnoreCase),
                     FontFamily = string.IsNullOrWhiteSpace(ParamStoredInRam.FontFamily) ? "Arial" : ParamStoredInRam.FontFamily,
-                    WaccaReversePath = ParamStoredInRam.WaccaReversePath
+                    WaccaReversePath = ParamStoredInRam.WaccaReversePath,
+                    SortMode = string.IsNullOrWhiteSpace(ParamStoredInRam.SortMode) ? "default" : ParamStoredInRam.SortMode,
+                    IsWaccaMode = ParamStoredInRam.IsWaccaMode
                 };
                 File.WriteAllText(configName, JsonConvert.SerializeObject(data, Formatting.Indented));
             }
@@ -311,6 +379,8 @@ namespace SpinWheelApp
                 }
                 ParamStoredInRam.FontFamily = string.IsNullOrWhiteSpace(data.FontFamily) ? "Arial" : data.FontFamily;
                 ParamStoredInRam.WaccaReversePath = data.WaccaReversePath;
+                ParamStoredInRam.SortMode = ParamStoredInRam.NormalizeSortMode(data.SortMode);
+                ParamStoredInRam.IsWaccaMode = data.IsWaccaMode;
                 ParamStoredInRam.GamesEntries = data.Games != null
                     ? new Dictionary<string, GameEntry>(data.Games, StringComparer.OrdinalIgnoreCase)
                     : new Dictionary<string, GameEntry>(StringComparer.OrdinalIgnoreCase);
@@ -691,6 +761,34 @@ namespace SpinWheelApp
         {
             PlayRotateSfx();
             LoadFolder(!_isWaccaMode);
+            // Persistance immédiate du dernier menu ouvert ("is_wacca_mode").
+            ParamStoredInRam.IsWaccaMode = _isWaccaMode;
+            SaveConfig();
+        }
+
+        /// <summary>
+        /// Applique un mode de tri ("default"|"title"|"version"|"group"), re-trie le catalogue
+        /// en conservant la sélection courante, puis persiste immédiatement "sort_mode".
+        /// </summary>
+        public void SetSortMode(string mode, bool save = true)
+        {
+            string normalized = ParamStoredInRam.NormalizeSortMode(mode);
+            ParamStoredInRam.SortMode = normalized;
+
+            ApplyCatalogSort();
+            if (_catalog.Count > 0)
+                RotateWheel(0);
+            else
+                RefreshWheelVisuals(0, false);
+
+            if (save)
+                SaveConfig();
+        }
+
+        /// <summary>Mode de tri actuellement appliqué (normalisé).</summary>
+        public string CurrentSortMode
+        {
+            get { return ParamStoredInRam.NormalizeSortMode(ParamStoredInRam.SortMode); }
         }
 
         private void LoadFolder(bool waccaMode)
@@ -748,6 +846,8 @@ namespace SpinWheelApp
                     Title = string.IsNullOrEmpty(meta.Title) ? baseName : meta.Title,
                     Description = meta.Description ?? "",
                     AppNumber = meta.AppNumber,
+                    Version = meta.Version ?? "",
+                    GroupId = meta.GroupId ?? "",
                     Thumbnail = LoadFrozenThumbnail(f)
                 };
 
@@ -792,6 +892,164 @@ namespace SpinWheelApp
             _emptyOverlay.Visibility = Visibility.Collapsed;
             _wheelClipLayer.Visibility = Visibility.Visible;
             RefreshWheelVisuals(0, false);
+        }
+
+        /// <summary>
+        /// Trie le catalogue selon ParamStoredInRam.SortMode ("default" | "title" | "version" | "group")
+        /// et tente de conserver la sélection courante (repérée par FileKey), sinon retombe sur l'index 0.
+        /// </summary>
+        private void ApplyCatalogSort()
+        {
+            if (_catalog == null || _catalog.Count < 2)
+                return;
+
+            string selectedKey = (_catalogIndex >= 0 && _catalogIndex < _catalog.Count)
+                ? _catalog[_catalogIndex].FileKey : null;
+
+            string mode = ParamStoredInRam.NormalizeSortMode(ParamStoredInRam.SortMode);
+            Comparison<CatalogItem> cmp;
+            switch (mode)
+            {
+                case ParamStoredInRam.SortTitle:
+                    cmp = (a, b) =>
+                    {
+                        int c = string.Compare(a.Title ?? string.Empty, b.Title ?? string.Empty,
+                            StringComparison.OrdinalIgnoreCase);
+                        if (c != 0) return c;
+                        return string.Compare(a.FileKey ?? string.Empty, b.FileKey ?? string.Empty,
+                            StringComparison.OrdinalIgnoreCase);
+                    };
+                    break;
+
+                case ParamStoredInRam.SortVersion:
+                    cmp = (a, b) =>
+                    {
+                        int c = CompareVersions(a.Version, b.Version);
+                        if (c != 0) return c;
+                        c = string.Compare(a.Title ?? string.Empty, b.Title ?? string.Empty,
+                            StringComparison.OrdinalIgnoreCase);
+                        if (c != 0) return c;
+                        return string.Compare(a.FileKey ?? string.Empty, b.FileKey ?? string.Empty,
+                            StringComparison.OrdinalIgnoreCase);
+                    };
+                    break;
+
+                case ParamStoredInRam.SortGroup:
+                    cmp = (a, b) =>
+                    {
+                        int c = CompareGroups(a.GroupId, b.GroupId);
+                        if (c != 0) return c;
+                        c = CompareVersions(a.Version, b.Version);
+                        if (c != 0) return c;
+                        c = string.Compare(a.Title ?? string.Empty, b.Title ?? string.Empty,
+                            StringComparison.OrdinalIgnoreCase);
+                        if (c != 0) return c;
+                        return string.Compare(a.FileKey ?? string.Empty, b.FileKey ?? string.Empty,
+                            StringComparison.OrdinalIgnoreCase);
+                    };
+                    break;
+
+                default: // "default" -> ordre d'origine (nom de fichier, insensible à la casse)
+                    cmp = (a, b) => string.Compare(a.FileKey ?? string.Empty, b.FileKey ?? string.Empty,
+                        StringComparison.OrdinalIgnoreCase);
+                    break;
+            }
+
+            _catalog.Sort(cmp);
+
+            _catalogIndex = 0;
+            if (!string.IsNullOrEmpty(selectedKey))
+            {
+                for (int i = 0; i < _catalog.Count; i++)
+                {
+                    if (string.Equals(_catalog[i].FileKey, selectedKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _catalogIndex = i;
+                        break;
+                    }
+                }
+            }
+            current = _catalogIndex;
+        }
+
+        /// <summary>
+        /// Comparaison "version" naturelle : les vides vont en dernier, sinon comparaison
+        /// segment par segment (numérique quand les deux segments sont numériques).
+        /// </summary>
+        internal static int CompareVersions(string xa, string xb)
+        {
+            string a = (xa ?? string.Empty).Trim();
+            string b = (xb ?? string.Empty).Trim();
+            bool aEmpty = a.Length == 0;
+            bool bEmpty = b.Length == 0;
+            if (aEmpty && bEmpty) return 0;
+            if (aEmpty) return 1;
+            if (bEmpty) return -1;
+            return NaturalCompare(a, b);
+        }
+
+        /// <summary>
+        /// Comparaison "group_id" : numérique si les deux se parsent comme nombres,
+        /// sinon ordinale insensible à la casse ; vides en dernier.
+        /// </summary>
+        internal static int CompareGroups(string ga, string gb)
+        {
+            string a = (ga ?? string.Empty).Trim();
+            string b = (gb ?? string.Empty).Trim();
+            bool aEmpty = a.Length == 0;
+            bool bEmpty = b.Length == 0;
+            if (aEmpty && bEmpty) return 0;
+            if (aEmpty) return 1;
+            if (bEmpty) return -1;
+
+            double na, nb;
+            bool aNum = double.TryParse(a, NumberStyles.Float, CultureInfo.InvariantCulture, out na);
+            bool bNum = double.TryParse(b, NumberStyles.Float, CultureInfo.InvariantCulture, out nb);
+            if (aNum && bNum)
+            {
+                if (na < nb) return -1;
+                if (na > nb) return 1;
+                return 0;
+            }
+            return string.Compare(a, b, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>Comparaison naturelle (abc1 &lt; abc2 &lt; abc10) insensible à la casse.</summary>
+        internal static int NaturalCompare(string s1, string s2)
+        {
+            if (s1 == null) s1 = string.Empty;
+            if (s2 == null) s2 = string.Empty;
+
+            int i = 0, j = 0;
+            while (i < s1.Length && j < s2.Length)
+            {
+                char c1 = s1[i], c2 = s2[j];
+
+                if (char.IsDigit(c1) && char.IsDigit(c2))
+                {
+                    int si = i, sj = j;
+                    while (i < s1.Length && char.IsDigit(s1[i])) i++;
+                    while (j < s2.Length && char.IsDigit(s2[j])) j++;
+
+                    string n1 = s1.Substring(si, i - si).TrimStart('0');
+                    string n2 = s2.Substring(sj, j - sj).TrimStart('0');
+                    if (n1.Length != n2.Length)
+                        return n1.Length < n2.Length ? -1 : 1;
+                    int cmp = string.CompareOrdinal(n1, n2);
+                    if (cmp != 0) return cmp < 0 ? -1 : 1;
+                    continue;
+                }
+
+                char l1 = char.ToLowerInvariant(c1), l2 = char.ToLowerInvariant(c2);
+                if (l1 != l2) return l1 < l2 ? -1 : 1;
+                i++;
+                j++;
+            }
+
+            int rem1 = s1.Length - i;
+            int rem2 = s2.Length - j;
+            if (rem1 != rem2) return rem1 < rem2 ? -1 : 1;
+            return string.CompareOrdinal(s1, s2);
         }
 
         private static BitmapSource LoadFrozenThumbnail(string path)

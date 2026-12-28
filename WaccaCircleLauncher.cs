@@ -267,7 +267,10 @@ namespace SpinWheelApp
         private TextBlock _emptyText;
 
         private Border _switchButton;
+        // Conservé pour compatibilité ; la nouvelle tab lisible cherche son TextBlock à la volée.
+#pragma warning disable CS0414
         private TextBlock _switchText;
+#pragma warning restore CS0414
         private bool _isWaccaMode = false;
 
         private Border _leftPlateAccent, _centerPlateAccent, _rightPlateAccent;

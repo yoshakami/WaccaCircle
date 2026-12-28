@@ -542,9 +542,26 @@ namespace SpinWheelApp
         {
             if (!IsOpen) return;
             int n = SortKeys.Length;
-            _highlight = ((_highlight + dir) % n + n) % n;
+            int next = ((_highlight + dir) % n + n) % n;
+            if (next == _highlight)
+            {
+                // ÉTAPE 4 : en butée (premier/dernier), au lieu de figer silencieusement,
+                // on fait un léger balancement ressort ±6° autour du moyeu (140 ms).
+                PlayBoundaryWobble();
+                return;
+            }
+            _highlight = next;
             RefreshStates();
             PlayStep();
+        }
+
+        /// <summary>Balancement ressort ±6° autour de (500, 510) quand le pas est en butée.</summary>
+        private void PlayBoundaryWobble()
+        {
+            var rot = EnsureRotate(_fan);
+            rot.BeginAnimation(RotateTransform.AngleProperty, DAnim(0, 6, 70, 0, EaseOut));
+            rot.BeginAnimation(RotateTransform.AngleProperty, DAnim(6, -6, 70, 70, EaseOut));
+            rot.BeginAnimation(RotateTransform.AngleProperty, DAnim(-6, 0, 70, 140, EaseOut));
         }
 
         public void SelectWedge(int index)

@@ -1004,59 +1004,463 @@ namespace SpinWheelApp
         ///   - Par défaut (dossier "Games") : affiche "Wacca"
         ///   - Après clic (dossier "Wacca") : affiche "Other Games"
         /// </summary>
-        private void BuildSwitchButton()
+        // STEP 5 : rouge vif des onglets internes du pourtour (Settings / Wacca).
+        // Pour revenir à la teinte rouge-magenta d'origine du MP4 « 戻る », il suffit de
+        // remplacer ces 4 constantes par #BA0075 / #C7046B / #C60A73 / #730470.
+        private static readonly Color RimRedCore = Color.FromRgb(0xFF, 0x1E, 0x3C);
+        private static readonly Color RimRedBleed = Color.FromRgb(0xFF, 0x2A, 0x4B);
+        private static readonly Color RimRedEdge = Color.FromRgb(0xE6, 0x00, 0x39);
+        private static readonly Color RimRedDim = Color.FromRgb(0x8F, 0x00, 0x1F);
+
+        // Variante « 戻る » (MP4) conservée pour référence / remplacement facile.
+        private static readonly Color RimRedMagentaCore = Color.FromRgb(0xBA, 0x00, 0x75);
+        private static readonly Color RimRedMagentaBleed = Color.FromRgb(0xC7, 0x04, 0x6B);
+        private static readonly Color RimRedMagentaEdge = Color.FromRgb(0xC6, 0x0A, 0x73);
+        private static readonly Color RimRedMagentaDim = Color.FromRgb(0x73, 0x04, 0x70);
+
+        /// <summary>
+        /// Fabrique un onglet rouge lumineux semi-transparent du pourtour interne
+        /// (rectangle incliné, PAS de bulle ovale) : halo externe qui bave sur le bleu nuit,
+        /// corps en dégradé basse-alpha, texte blanc gras incliné le long de l'arc.
+        /// </summary>
+        private Border BuildRedRimTab(string text, double centerX, double centerY,
+            double width, double height, double rotationDeg, Action onClick)
         {
-            _switchText = new TextBlock
+            var host = new Border
             {
-                Text = "Wacca",
-                FontSize = 18,
+                Width = width,
+                Height = height,
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand,
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = new RotateTransform(rotationDeg)
+            };
+
+            var grid = new Grid { IsHitTestVisible = false };
+
+            // Halo externe (bave rouge semi-transparente sur le fond bleu nuit).
+            var glow = new Border
+            {
+                Width = width + 26,
+                Height = height + 22,
+                CornerRadius = new CornerRadius(10),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            var glowBrush = new RadialGradientBrush
+            {
+                GradientOrigin = new Point(0.5, 0.5),
+                Center = new Point(0.5, 0.5),
+                RadiusX = 0.72,
+                RadiusY = 0.85
+            };
+            glowBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x66, RimRedBleed.R, RimRedBleed.G, RimRedBleed.B), 0.0));
+            glowBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x33, RimRedCore.R, RimRedCore.G, RimRedCore.B), 0.55));
+            glowBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, RimRedDim.R, RimRedDim.G, RimRedDim.B), 1.0));
+            glowBrush.Freeze();
+            glow.Background = glowBrush;
+            grid.Children.Add(glow);
+
+            // Corps de l'onglet : rectangle semi-transparent en dégradé rouge.
+            var bodyBrush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+            bodyBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x8A, RimRedCore.R, RimRedCore.G, RimRedCore.B), 0.0));
+            bodyBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x9E, RimRedEdge.R, RimRedEdge.G, RimRedEdge.B), 1.0));
+            bodyBrush.Freeze();
+
+            var body = new Border
+            {
+                Width = width,
+                Height = height,
+                CornerRadius = new CornerRadius(6),
+                Background = bodyBrush,
+                BorderBrush = FreezeBrush(Color.FromArgb(0xB0, RimRedBleed.R, RimRedBleed.G, RimRedBleed.B)),
+                BorderThickness = new Thickness(1.4),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            grid.Children.Add(body);
+
+            var tb = new TextBlock
+            {
+                Text = text,
+                FontSize = 17,
                 FontWeight = FontWeights.Bold,
                 Foreground = FreezeBrush(Colors.White),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false
             };
+            grid.Children.Add(tb);
 
-            _switchButton = new Border
+            host.Child = grid;
+
+            if (onClick != null)
+                host.MouseLeftButtonUp += (s, e) => onClick();
+
+            // Renforcement d'intensité au survol / à l'enfoncement.
+            host.MouseEnter += (s, e) =>
             {
-                Width = 174,
-                Height = 42,
-                CornerRadius = new CornerRadius(21),
-                Background = FreezeBrush(Color.FromArgb(0xDC, 0x0F, 0x18, 0x3A)),
-                BorderBrush = FreezeBrush(CyanAccent),
-                BorderThickness = new Thickness(2.2),
-                Child = _switchText,
-                Cursor = Cursors.Hand
+                var boost = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+                boost.GradientStops.Add(new GradientStop(Color.FromArgb(0xC8, RimRedCore.R, RimRedCore.G, RimRedCore.B), 0.0));
+                boost.GradientStops.Add(new GradientStop(Color.FromArgb(0xD8, RimRedBleed.R, RimRedBleed.G, RimRedBleed.B), 1.0));
+                boost.Freeze();
+                body.Background = boost;
+            };
+            host.MouseLeave += (s, e) => body.Background = bodyBrush;
+
+            Place(host, centerX - width / 2.0, centerY - height / 2.0);
+            Panel.SetZIndex(host, 120);
+            _sceneCanvas.Children.Add(host);
+            return host;
+        }
+
+        private void BuildSwitchButton()
+        {
+            // Étape 5 : la bulle ovale cyan est supprimée. L'onglet de bascule
+            // « Wacca » / « Other Games » est désormais un onglet rouge lumineux incliné
+            // sur le pourtour interne supérieur droit (miroir de « Settings »).
+            _switchButton = BuildRedRimTab("Wacca", 668, 236, 168, 44, -34, ToggleGameFolder);
+            _switchText = null;
+        }
+
+        /// <summary>Étape 5 : onglet rouge « Settings » sur le pourtour interne supérieur gauche.</summary>
+        private void BuildSettingsTab()
+        {
+            BuildRedRimTab("Settings", 332, 236, 168, 44, 34, OpenSettingsSubmenu);
+        }
+
+        /// <summary>
+        /// Étape 5 : ouvre le sous-menu Réglages (matériel IO4/SharpDX + bague capacitive
+        /// LilyConsole). Étape 7 : branché sur le menu en coin existant (flèches IO4 +
+        /// bague/LED LilyConsole). En attendant, un repli propre ouvre le menu « flèches ».
+        /// </summary>
+        private void OpenSettingsSubmenu()
+        {
+            try { OpenWheel(0); } catch { /* no-op si le menu n'est pas disponible */ }
+        }
+
+        /// <summary>
+        /// Étape 5 : onglets teal « Version - » (gauche) / « Version + » (droite) sur l'arc
+        /// interne médian, légèrement au-dessus de la ligne médiane horizontale. Sautent entre
+        /// les blocs de versions distinctes du catalogue courant (avec bouclage).
+        /// </summary>
+        private void BuildVersionTabs()
+        {
+            BuildVersionTab(true, 118, 470, 150, 46, 78, -1);   // gauche : Version -
+            BuildVersionTab(false, 732, 470, 150, 46, -78, 1);  // droite : Version +
+        }
+
+        private void BuildVersionTab(bool left, double centerX, double centerY,
+            double width, double height, double rotationDeg, int dir)
+        {
+            var host = new Border
+            {
+                Width = width,
+                Height = height,
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand,
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = new RotateTransform(rotationDeg)
             };
 
-            _switchButton.MouseLeftButtonUp += (s, e) => ToggleGameFolder();
-            _switchButton.MouseEnter += (s, e) =>
-            {
-                _switchButton.Background = FreezeBrush(_isWaccaMode
-                    ? Color.FromArgb(0xEE, 0x4A, 0x12, 0x38)
-                    : Color.FromArgb(0xEE, 0x16, 0x32, 0x5C));
-            };
-            _switchButton.MouseLeave += (s, e) => UpdateSwitchVisual();
+            var grid = new Grid { IsHitTestVisible = false };
 
-            Place(_switchButton, 650, 218);
-            Panel.SetZIndex(_switchButton, 120);
-            _sceneCanvas.Children.Add(_switchButton);
+            // Corps teal : dégradé acier doux s'estompant près du bord bas (#4C4A4B).
+            var bodyBrush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+            bodyBrush.GradientStops.Add(new GradientStop(Color.FromRgb(left ? (byte)0x70 : (byte)0x6F, 0xAA, left ? (byte)0xC1 : (byte)0xC0), 0.0));
+            bodyBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0xC8, 0x4C, 0x4A, 0x4B), 1.0));
+            bodyBrush.Freeze();
+
+            var body = new Border
+            {
+                Width = width,
+                Height = height,
+                CornerRadius = new CornerRadius(8),
+                Background = bodyBrush,
+                BorderBrush = FreezeBrush(Color.FromArgb(0x90, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(1.2),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            grid.Children.Add(body);
+
+            // Pastille circulaire blanche en haut, flèche noire directionnelle.
+            var badge = new Grid
+            {
+                Width = 30,
+                Height = 30,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(6, -14, 0, 0),
+                IsHitTestVisible = false
+            };
+            badge.Children.Add(new Ellipse
+            {
+                Width = 30,
+                Height = 30,
+                Fill = FreezeBrush(Colors.White),
+                Stroke = FreezeBrush(Color.FromArgb(0x80, 0x00, 0x00, 0x00)),
+                StrokeThickness = 1.2
+            });
+            var arrow = new Polygon
+            {
+                Points = left
+                    ? new PointCollection { new Point(19, 8), new Point(19, 22), new Point(9, 15) }
+                    : new PointCollection { new Point(11, 8), new Point(11, 22), new Point(21, 15) },
+                Fill = FreezeBrush(Color.FromRgb(0x00, 0x00, 0x00)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            badge.Children.Add(arrow);
+            grid.Children.Add(badge);
+
+            // Libellé blanc incliné le long de l'arc, ombre portée sombre.
+            var label = new TextBlock
+            {
+                Text = left ? "Version -" : "Version +",
+                FontSize = 16,
+                FontWeight = FontWeights.Bold,
+                Foreground = FreezeBrush(Colors.White),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            grid.Children.Add(label);
+
+            host.Child = grid;
+            host.MouseLeftButtonUp += (s, e) => JumpToVersionBlock(dir);
+
+            Place(host, centerX - width / 2.0, centerY - height / 2.0);
+            Panel.SetZIndex(host, 118);
+            _sceneCanvas.Children.Add(host);
+        }
+
+        /// <summary>
+        /// Saute au bloc de version distinct précédent (-1) / suivant (+1) du catalogue courant,
+        /// avec bouclage. Sans effet si moins de 2 versions distinctes.
+        /// </summary>
+        private void JumpToVersionBlock(int dir)
+        {
+            if (_catalog.Count < 2) return;
+
+            var versions = new List<string>();
+            foreach (var it in _catalog)
+            {
+                string v = (it.Version ?? "").Trim();
+                if (v.Length == 0) continue;
+                bool dup = false;
+                foreach (var e in versions) if (string.Equals(e, v, StringComparison.OrdinalIgnoreCase)) { dup = true; break; }
+                if (!dup) versions.Add(v);
+            }
+            if (versions.Count < 2) return;
+
+            string current = (_catalogIndex >= 0 && _catalogIndex < _catalog.Count)
+                ? (_catalog[_catalogIndex].Version ?? "").Trim() : "";
+
+            int curBlock = -1;
+            for (int i = 0; i < _catalog.Count; i++)
+            {
+                if (string.Equals((_catalog[i].Version ?? "").Trim(), current, StringComparison.OrdinalIgnoreCase))
+                { curBlock = i; break; }
+            }
+            if (curBlock < 0) curBlock = 0;
+
+            // Index du premier élément d'un bloc de version différent dans la direction voulue.
+            int idx = curBlock;
+            int guard = 0;
+            while (guard++ < _catalog.Count + 2)
+            {
+                idx = Mod(idx + dir, _catalog.Count);
+                string v = (_catalog[idx].Version ?? "").Trim();
+                if (!string.Equals(v, current, StringComparison.OrdinalIgnoreCase))
+                {
+                    // Avance jusqu'au début du bloc.
+                    while (guard++ < _catalog.Count * 2)
+                    {
+                        int prev = Mod(idx - dir, _catalog.Count);
+                        if (string.Equals((_catalog[prev].Version ?? "").Trim(), current, StringComparison.OrdinalIgnoreCase)) break;
+                        idx = prev;
+                    }
+                    break;
+                }
+            }
+
+            PlayRotateSfx();
+            RotateWheel(Mod(idx - _catalogIndex, _catalog.Count) <= _catalog.Count / 2
+                ? Mod(idx - _catalogIndex, _catalog.Count)
+                : Mod(idx - _catalogIndex, _catalog.Count) - _catalog.Count);
+        }
+
+        /// <summary>Étape 5 : onglet « Retour » (bas-gauche) — ferme l'GUI / retourne à WaccaCircle32.</summary>
+        private void BuildRetourTab()
+        {
+            BuildGradientRimTab("Retour", 214, 792, 158, 46, 48, CloseTheApp,
+                Color.FromRgb(0xC0, 0x10, 0x75), Color.FromRgb(0xA9, 0x01, 0x73), Color.FromRgb(0x93, 0x00, 0x67),
+                true, false);
+        }
+
+        /// <summary>Étape 5 : onglet « Trier » (bas-droite) — ouvre la superposition de tri en éventail.</summary>
+        private void BuildTrierTab()
+        {
+            BuildGradientRimTab("Trier", 786, 792, 158, 46, -48, OpenSortOverlay,
+                Color.FromRgb(0x98, 0xAD, 0x6D), Color.FromRgb(0x7C, 0xAD, 0xB0), Color.FromRgb(0x76, 0xAA, 0xB7),
+                false, true);
+        }
+
+        /// <summary>
+        /// Gabarit d'onglet du pourtour avec dégradé 3 arrêts, pastille circulaire blanche
+        /// (icône noire) et libellé blanc incliné. <paramref name="badgeAtTopLeft"/> place la
+        /// pastille en haut-gauche (Retour) ou en bas-gauche (Trier) ;
+        /// <paramref name="sortIcon"/> dessine une icône de tri sinon une flèche demi-tour.
+        /// </summary>
+        private void BuildGradientRimTab(string text, double centerX, double centerY,
+            double width, double height, double rotationDeg, Action onClick,
+            Color top, Color core, Color bottom, bool badgeAtTopLeft, bool sortIcon)
+        {
+            var host = new Border
+            {
+                Width = width,
+                Height = height,
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand,
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = new RotateTransform(rotationDeg)
+            };
+
+            var grid = new Grid { IsHitTestVisible = false };
+
+            var bodyBrush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+            bodyBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0xE6, top.R, top.G, top.B), 0.0));
+            bodyBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0xF2, core.R, core.G, core.B), 0.5));
+            bodyBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0xE6, bottom.R, bottom.G, bottom.B), 1.0));
+            bodyBrush.Freeze();
+
+            var body = new Border
+            {
+                Width = width,
+                Height = height,
+                CornerRadius = new CornerRadius(8),
+                Background = bodyBrush,
+                BorderBrush = FreezeBrush(Color.FromArgb(0x90, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(1.2),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            grid.Children.Add(body);
+
+            var badge = new Grid
+            {
+                Width = 30,
+                Height = 30,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = badgeAtTopLeft ? VerticalAlignment.Top : VerticalAlignment.Bottom,
+                Margin = badgeAtTopLeft ? new Thickness(4, -14, 0, 0) : new Thickness(4, 0, 0, -14),
+                IsHitTestVisible = false
+            };
+            badge.Children.Add(new Ellipse
+            {
+                Width = 30,
+                Height = 30,
+                Fill = FreezeBrush(Colors.White),
+                Stroke = FreezeBrush(Color.FromArgb(0x80, 0x00, 0x00, 0x00)),
+                StrokeThickness = 1.2
+            });
+            UIElement icon = sortIcon ? BuildSortIcon() : (UIElement)BuildUndoIcon();
+            ((FrameworkElement)icon).HorizontalAlignment = HorizontalAlignment.Center;
+            ((FrameworkElement)icon).VerticalAlignment = VerticalAlignment.Center;
+            badge.Children.Add(icon);
+            grid.Children.Add(badge);
+
+            var label = new TextBlock
+            {
+                Text = text,
+                FontSize = 17,
+                FontWeight = FontWeights.Bold,
+                Foreground = FreezeBrush(Colors.White),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            grid.Children.Add(label);
+
+            host.Child = grid;
+            if (onClick != null) host.MouseLeftButtonUp += (s, e) => onClick();
+
+            Place(host, centerX - width / 2.0, centerY - height / 2.0);
+            Panel.SetZIndex(host, 118);
+            _sceneCanvas.Children.Add(host);
+        }
+
+        /// <summary>Icône demi-tour / annulation (↩) noire pour l'onglet « Retour ».</summary>
+        private static UIElement BuildUndoIcon()
+        {
+            var c = new Canvas { Width = 22, Height = 22, IsHitTestVisible = false };
+            var stroke = FreezeBrush(Color.FromRgb(0x00, 0x00, 0x00));
+            var arc = new System.Windows.Shapes.Path
+            {
+                Stroke = stroke,
+                StrokeThickness = 2.4,
+                Fill = Brushes.Transparent,
+                Data = Geometry.Parse("M 17,17 A 7,7 0 1 1 6,9")
+            };
+            c.Children.Add(arc);
+            c.Children.Add(new Polygon
+            {
+                Points = new PointCollection { new Point(2, 4), new Point(10, 6), new Point(4, 12) },
+                Fill = stroke
+            });
+            return c;
+        }
+
+        /// <summary>Icône de tri (3 barres décroissantes + flèche vers le bas) noire pour « Trier ».</summary>
+        private static UIElement BuildSortIcon()
+        {
+            var c = new Canvas { Width = 22, Height = 22, IsHitTestVisible = false };
+            var stroke = FreezeBrush(Color.FromRgb(0x00, 0x00, 0x00));
+            c.Children.Add(new Rectangle { Width = 16, Height = 2.6, Fill = stroke });
+            var r2 = new Rectangle { Width = 12, Height = 2.6, Fill = stroke };
+            Place(r2, 0, 6);
+            c.Children.Add(r2);
+            var r3 = new Rectangle { Width = 8, Height = 2.6, Fill = stroke };
+            Place(r3, 0, 12);
+            c.Children.Add(r3);
+            c.Children.Add(new Polygon
+            {
+                Points = new PointCollection { new Point(15, 12), new Point(21, 12), new Point(18, 20) },
+                Fill = stroke
+            });
+            return c;
+        }
+
+        /// <summary>
+        /// Étape 5 : point d'entrée de la superposition de tri en éventail (implémentée à l'ÉTAPE 6).
+        /// En attendant, ouvre proprement le menu en coin existant.
+        /// </summary>
+        private void OpenSortOverlay()
+        {
+            try { OpenWheel(0); } catch { /* no-op */ }
         }
 
         private void UpdateSwitchVisual()
         {
-            if (_switchButton == null || _switchText == null) return;
-            if (_isWaccaMode)
+            if (_switchButton == null) return;
+            // Le libellé est porté par le TextBlock interne du gabarit d'onglet.
+            var grid = _switchButton.Child as Grid;
+            if (grid != null)
             {
-                _switchText.Text = "Other Games";
-                _switchButton.BorderBrush = FreezeBrush(WaccaAccent);
-                _switchButton.Background = FreezeBrush(Color.FromArgb(0xDC, 0x2C, 0x0A, 0x28));
-            }
-            else
-            {
-                _switchText.Text = "Wacca";
-                _switchButton.BorderBrush = FreezeBrush(CyanAccent);
-                _switchButton.Background = FreezeBrush(Color.FromArgb(0xDC, 0x0F, 0x18, 0x3A));
+                foreach (var child in grid.Children)
+                {
+                    var tb = child as TextBlock;
+                    if (tb != null)
+                    {
+                        tb.Text = _isWaccaMode ? "Other Games" : "Wacca";
+                        break;
+                    }
+                }
             }
         }
 

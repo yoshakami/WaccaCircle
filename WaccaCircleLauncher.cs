@@ -2006,7 +2006,10 @@ namespace SpinWheelApp
         private WaccaWedgeMenu _wedgeMenu;
         private int _arrowMode = 0;
 
-        public bool WheelIsOpen() { return _wedgeMenu != null && _wedgeMenu.IsOpen; }
+        public bool WheelIsOpen() { return (_wedgeMenu != null && _wedgeMenu.IsOpen) || (_sortOverlay != null && _sortOverlay.IsOpen); }
+
+        /// <summary>Indique si la superposition de tri est ouverte (prioritaire sur le menu en coin).</summary>
+        public bool SortOverlayIsOpen() { return _sortOverlay != null && _sortOverlay.IsOpen; }
 
         public void OpenWheel(int mode)
         {
@@ -2021,15 +2024,28 @@ namespace SpinWheelApp
 
         public void WheelStep(int dir)
         {
+            if (SortOverlayIsOpen()) { _sortOverlay.Step(dir); return; }
             if (_wedgeMenu != null) _wedgeMenu.Step(dir);
         }
 
         public void WheelConfirm()
         {
+            if (SortOverlayIsOpen()) { _sortOverlay.Confirm(); return; }
             if (_wedgeMenu == null) return;
             ApplyWedgeChoice(_wedgeMenu.SelectedIndex);
             _wedgeMenu.Hide();
             if (_background != null) _background.SetArrowsVisible(true);
+        }
+
+        /// <summary>Étape 7 : annule l'overlay ouvert en priorité (tri, puis menu en coin).</summary>
+        public void WheelCancel()
+        {
+            if (SortOverlayIsOpen()) { _sortOverlay.Cancel(); return; }
+            if (_wedgeMenu != null && _wedgeMenu.IsOpen)
+            {
+                _wedgeMenu.Hide();
+                if (_background != null) _background.SetArrowsVisible(true);
+            }
         }
 
         private void EnsureWedgeMenu()
@@ -2182,6 +2198,17 @@ namespace SpinWheelApp
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
+            // ÉTAPE 7 : si une superposition (tri / menu en coin) est ouverte, les flèches
+            // parcourent ses options, Entrée confirme, Échap la ferme d'abord.
+            if (WheelIsOpen())
+            {
+                if (e.Key == Key.Left) { WheelStep(-1); e.Handled = true; }
+                else if (e.Key == Key.Right) { WheelStep(1); e.Handled = true; }
+                else if (e.Key == Key.Enter) { WheelConfirm(); e.Handled = true; }
+                else if (e.Key == Key.Escape) { WheelCancel(); e.Handled = true; }
+                return;
+            }
+
             if (e.Key == Key.Left) RotateLeft();
             else if (e.Key == Key.Right) RotateRight();
             else if (e.Key == Key.Enter) Launch();

@@ -628,6 +628,42 @@ namespace SpinWheelApp
             catch { /* matériel absent : ignoré */ }
         }
 
+        /// <summary>
+        /// Étape 7.3 : allume le segment de l'anneau LilyConsole correspondant à l'option
+        /// actuellement surlignée dans le sous-menu Réglages (synchronisation on-screen / LED).
+        /// Réflexion + try/catch : aucun effet si le matériel LilyConsole est absent.
+        /// </summary>
+        private void SyncRingLedForSelection(int index)
+        {
+            try
+            {
+                Type t = Type.GetType("LilyConsole.LightController, LilyConsole");
+                if (t == null) return;
+                object ctl = t.GetProperty("Instance",
+                    System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)?.GetValue(null);
+                if (ctl == null) return;
+
+                // 12 segments physiques ; on mappe l'index d'option sur un segment.
+                int segment = ((index % 12) + 12) % 12;
+
+                Type colorType = Type.GetType("LilyConsole.LightColor, LilyConsole");
+                if (colorType == null) return;
+                object lit = Activator.CreateInstance(colorType, new byte[] { 0xFF, 0x1E, 0x3C });
+                object off = Activator.CreateInstance(colorType, new byte[] { 0, 0, 0 });
+
+                System.Reflection.MethodInfo setSeg = t.GetMethod("SetSegmentColor",
+                    new[] { typeof(int), typeof(int), colorType });
+                if (setSeg == null) return;
+
+                for (int i = 0; i < 12; i++)
+                    setSeg.Invoke(ctl, new object[] { 0, i, i == segment ? lit : off });
+
+                System.Reflection.MethodInfo send = t.GetMethod("Send", Type.EmptyTypes);
+                send?.Invoke(ctl, null);
+            }
+            catch { /* matériel absent : ignoré */ }
+        }
+
         private void BuildMiniStrip()
         {
             double[] sizes = { 36, 42, 46, 56, 46, 42, 36 };
@@ -1268,6 +1304,9 @@ namespace SpinWheelApp
                 OpenWheel(0);
                 ShowSettingsModeBadge(true);
                 SetSettingsInputMode(_lilyRingActive);
+                // Étape 7.3 : allumer le segment d'anneau de l'option initiale dès l'ouverture.
+                if (_wedgeMenu != null && _wedgeMenu.IsOpen)
+                    SyncRingLedForSelection(_wedgeMenu.SelectedIndex);
             }
             catch { /* no-op si le menu n'est pas disponible */ }
         }
@@ -2158,7 +2197,13 @@ namespace SpinWheelApp
         public void WheelStep(int dir)
         {
             if (SortOverlayIsOpen()) { _sortOverlay.Step(dir); return; }
-            if (_wedgeMenu != null) _wedgeMenu.Step(dir);
+            if (_wedgeMenu != null)
+            {
+                _wedgeMenu.Step(dir);
+                // Étape 7.3 : garder l'anneau LED LilyConsole synchronisé avec l'option
+                // actuellement surlignée dans le sous-menu Réglages.
+                if (_wedgeMenu.IsOpen) SyncRingLedForSelection(_wedgeMenu.SelectedIndex);
+            }
         }
 
         public void WheelConfirm()

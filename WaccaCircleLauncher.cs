@@ -250,12 +250,17 @@ namespace SpinWheelApp
         private readonly WheelSlot[] _slots = new WheelSlot[7];
         private readonly MiniSlot[] _miniSlots = new MiniSlot[7];
 
-        private static readonly double[] SlotX = { -110, 80, 246, 500, 754, 920, 1110 };
-        private static readonly double[] SlotScale = { 0.42, 0.48, 0.72, 1.00, 0.72, 0.48, 0.42 };
-        private static readonly double[] SlotOpacity = { 0.0, 0.56, 0.92, 1.00, 0.92, 0.56, 0.0 };
+        // ÉTAPE 1 (fix layout) : les cartes latérales étaient trop larges (~205 px) et
+        // entraient en collision avec les onglets teal « Version -/+ ». Rééquilibrage strict
+        // autour de WheelCenterY : Slot3=216 px centré (x 392..608), Slot2/4=147 px (x 202..350
+        // et 650..798), Slot1/5=91 px en retrait derrière le pourtour. Les centres sont écartés
+        // (276 / 724) pour laisser un espace net avec les onglets Version (x≈94 / 906).
+        private static readonly double[] SlotX = { -160, 148, 276, 500, 724, 852, 1160 };
+        private static readonly double[] SlotScale = { 0.42, 0.42, 0.68, 1.00, 0.68, 0.42, 0.42 };
+        private static readonly double[] SlotOpacity = { 0.0, 0.46, 0.92, 1.00, 0.92, 0.46, 0.0 };
         private static readonly int[] SlotZ = { 1, 5, 15, 30, 15, 5, 1 };
-        private const double BaseThumbSize = 244.0;
-        private const double WheelY = WaccaBackground.WheelCenterY;
+        private const double BaseThumbSize = 216.0;
+        private const double WheelY = 478.0;
 
         private Grid _mainGrid;
         private Canvas _sceneCanvas;
@@ -971,67 +976,65 @@ namespace SpinWheelApp
         /// </summary>
         private void BuildConfirmPad()
         {
-            var pad = new Canvas { Width = 420, Height = 190, IsHitTestVisible = false };
+            // ÉTAPE 1 : pad recentré sur (500, 848), ~200x64. Le trapèze plat aux arêtes dures est
+            // remplacé par une nappe magenta translucide aux bords plumeux (dégradés radiaux
+            // s'estompant vers le transparent), synchronisée avec la pulsation ambiante.
+            var pad = new Canvas { Width = 360, Height = 176, IsHitTestVisible = false };
 
-            // Halo externe (bave vers le haut / les côtés, fond quasi transparent).
+            // Grande bave externe très douce (fond quasi transparent).
             var bleed = new RadialGradientBrush
             {
-                GradientOrigin = new Point(0.5, 0.62),
-                Center = new Point(0.5, 0.62),
-                RadiusX = 0.62,
-                RadiusY = 0.52
+                GradientOrigin = new Point(0.5, 0.5),
+                Center = new Point(0.5, 0.5),
+                RadiusX = 0.5,
+                RadiusY = 0.5
             };
-            bleed.GradientStops.Add(new GradientStop(Color.FromArgb(0x55, 0xD3, 0x42, 0x53), 0.0));
-            bleed.GradientStops.Add(new GradientStop(Color.FromArgb(0x3A, 0xD6, 0x05, 0x7C), 0.45));
-            bleed.GradientStops.Add(new GradientStop(Color.FromArgb(0x18, 0x79, 0x00, 0x99), 0.75));
+            bleed.GradientStops.Add(new GradientStop(Color.FromArgb(0x4A, 0xE3, 0x00, 0xA2), 0.0));
+            bleed.GradientStops.Add(new GradientStop(Color.FromArgb(0x30, 0xD6, 0x05, 0x7C), 0.42));
+            bleed.GradientStops.Add(new GradientStop(Color.FromArgb(0x14, 0x79, 0x00, 0x99), 0.72));
             bleed.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 0x79, 0x00, 0x99), 1.0));
             bleed.Freeze();
-            pad.Children.Add(new Ellipse
-            {
-                Width = 420,
-                Height = 190,
-                Fill = bleed,
-                IsHitTestVisible = false
-            });
+            pad.Children.Add(new Ellipse { Width = 360, Height = 176, Fill = bleed, IsHitTestVisible = false });
 
-            // Corps du pad : trapèze translucide magenta.
+            // Nappe trapézoïdale translucide aux bords adoucis (plus de rectangle dur).
             var bodyGrad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
-            bodyGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0x9E, 0xE3, 0x00, 0xA2), 0.0));
-            bodyGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0xB0, 0xD5, 0x00, 0x82), 0.55));
-            bodyGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0x86, 0xD6, 0x05, 0x7C), 1.0));
+            bodyGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0x70, 0xE3, 0x00, 0xA2), 0.0));
+            bodyGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0x88, 0xD5, 0x00, 0x82), 0.5));
+            bodyGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0x55, 0xD6, 0x05, 0x7C), 1.0));
             bodyGrad.Freeze();
             var body = new Polygon
             {
                 Points = new PointCollection
                 {
-                    new Point(118, 46), new Point(302, 46),
-                    new Point(330, 132), new Point(90, 132)
+                    new Point(96, 62), new Point(264, 62),
+                    new Point(286, 116), new Point(74, 116)
                 },
                 Fill = bodyGrad,
+                Opacity = 0.92,
                 IsHitTestVisible = false
             };
             pad.Children.Add(body);
 
-            // Cœur lumineux pulsant (synchronisé avec l'horloge ambiante).
-            var coreBrush = MakePulseBrush(Color.FromArgb(0x8A, 0xE3, 0x00, 0xA2));
-            var core = new Rectangle
+            // Cœur lumineux pulsant plumeux (Ellipse radiale, pas de rectangle à arêtes vives).
+            var coreBrush = MakePulseBrush(Color.FromArgb(0x7A, 0xE3, 0x00, 0xA2));
+            pad.Children.Add(new Ellipse
             {
-                Width = 176,
-                Height = 54,
-                RadiusX = 12,
-                RadiusY = 12,
+                Width = 210,
+                Height = 74,
                 Fill = coreBrush,
-                IsHitTestVisible = false
-            };
-            Place(core, 122, 58);
-            pad.Children.Add(core);
+                Opacity = 0.85,
+                IsHitTestVisible = false,
+                Margin = new Thickness(0, 0, 0, 0)
+            });
+            var coreEllipse = (Ellipse)pad.Children[pad.Children.Count - 1];
+            Place(coreEllipse, 75, 52);
 
-            // Liseré supérieur vif.
+            // Liseré supérieur vif mais fin.
             pad.Children.Add(new Line
             {
-                X1 = 120, Y1 = 47, X2 = 300, Y2 = 47,
-                Stroke = FreezeBrush(Color.FromArgb(0xC8, 0xFE, 0x02, 0xC2)),
-                StrokeThickness = 2.0,
+                X1 = 104, Y1 = 63, X2 = 256, Y2 = 63,
+                Stroke = FreezeBrush(Color.FromArgb(0x90, 0xFE, 0x02, 0xC2)),
+                StrokeThickness = 1.6,
                 IsHitTestVisible = false
             });
 
@@ -1043,10 +1046,10 @@ namespace SpinWheelApp
                 Foreground = FreezeBrush(Colors.White),
                 IsHitTestVisible = false
             };
-            Place(label, 190, 68);
+            Place(label, 160, 68);
             pad.Children.Add(label);
 
-            Place(pad, WaccaBackground.CenterX - 210, 766);
+            Place(pad, WaccaBackground.CenterX - 180, 848 - 88);
             Panel.SetZIndex(pad, 55);
             _sceneCanvas.Children.Add(pad);
         }
@@ -1059,10 +1062,10 @@ namespace SpinWheelApp
         /// </summary>
         private void BuildArrowWedges()
         {
-            BuildArrowWedge(196, 812, false, RotateLeft,
+            BuildArrowWedge(308 - 75, 845 - 55, false, RotateLeft,
                 Color.FromRgb(0x8A, 0xCD, 0x0D), Color.FromRgb(0x88, 0xCF, 0x0C), Color.FromRgb(0x48, 0xF1, 0x4D),
                 Color.FromRgb(0x90, 0xFF, 0x18));
-            BuildArrowWedge(700, 812, true, RotateRight,
+            BuildArrowWedge(693 - 75, 845 - 55, true, RotateRight,
                 Color.FromRgb(0x8F, 0xC9, 0x11), Color.FromRgb(0x86, 0xCB, 0x14), Color.FromRgb(0x48, 0xF1, 0x4D),
                 Color.FromRgb(0x6A, 0xF6, 0x37));
         }
@@ -1282,14 +1285,14 @@ namespace SpinWheelApp
             // Étape 5 : la bulle ovale cyan est supprimée. L'onglet de bascule
             // « Wacca » / « Other Games » est désormais un onglet rouge lumineux incliné
             // sur le pourtour interne supérieur droit (miroir de « Settings »).
-            _switchButton = BuildRedRimTab("Wacca", 668, 236, 168, 44, -34, ToggleGameFolder);
+            _switchButton = BuildRedRimTab("Wacca", 775, 212, 134, 34, 16, ToggleGameFolder);
             _switchText = null;
         }
 
         /// <summary>Étape 5 : onglet rouge « Settings » sur le pourtour interne supérieur gauche.</summary>
         private void BuildSettingsTab()
         {
-            BuildRedRimTab("Settings", 332, 236, 168, 44, 34, OpenSettingsSubmenu);
+            BuildRedRimTab("Settings", 225, 212, 134, 34, -16, OpenSettingsSubmenu);
         }
 
         /// <summary>
@@ -1318,8 +1321,8 @@ namespace SpinWheelApp
         /// </summary>
         private void BuildVersionTabs()
         {
-            BuildVersionTab(true, 118, 470, 150, 46, 78, -1);   // gauche : Version -
-            BuildVersionTab(false, 732, 470, 150, 46, -78, 1);  // droite : Version +
+            BuildVersionTab(true, 94, 425, 40, 118, -10, -1);   // gauche : Version - (bande verticale le long de l'arc)
+            BuildVersionTab(false, 906, 425, 40, 118, 10, 1);   // droite : Version + (miroir)
         }
 
         private void BuildVersionTab(bool left, double centerX, double centerY,
@@ -1467,7 +1470,7 @@ namespace SpinWheelApp
         /// <summary>Étape 5 : onglet « Retour » (bas-gauche) — ferme l'GUI / retourne à WaccaCircle32.</summary>
         private void BuildRetourTab()
         {
-            BuildGradientRimTab("Retour", 214, 792, 158, 46, 48, CloseTheApp,
+            BuildGradientRimTab("Retour", 197, 777, 126, 38, 42, CloseTheApp,
                 Color.FromRgb(0xC0, 0x10, 0x75), Color.FromRgb(0xA9, 0x01, 0x73), Color.FromRgb(0x93, 0x00, 0x67),
                 true, false);
         }
@@ -1475,7 +1478,7 @@ namespace SpinWheelApp
         /// <summary>Étape 5 : onglet « Trier » (bas-droite) — ouvre la superposition de tri en éventail.</summary>
         private void BuildTrierTab()
         {
-            BuildGradientRimTab("Trier", 786, 792, 158, 46, -48, OpenSortOverlay,
+            BuildGradientRimTab("Trier", 808, 777, 126, 38, -42, OpenSortOverlay,
                 Color.FromRgb(0x98, 0xAD, 0x6D), Color.FromRgb(0x7C, 0xAD, 0xB0), Color.FromRgb(0x76, 0xAA, 0xB7),
                 false, true);
         }

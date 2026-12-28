@@ -250,16 +250,7 @@ namespace SpinWheelApp
             Place(cap, CenterX - 220, 132);
             archHost.Children.Add(cap);
 
-            var badgeBar = new Border
-            {
-                Width = 10,
-                Height = 38,
-                CornerRadius = new CornerRadius(5),
-                Background = FreezeBrush(Color.FromRgb(0x23, 0xC4, 0xE0))
-            };
-            Place(badgeBar, CenterX - 202, 145);
-            archHost.Children.Add(badgeBar);
-
+            // ÉTAPE 1 : la « barre bleue verticale parasite » (badgeBar cyan 10x38) est supprimée.
             var headerLabel = new TextBlock
             {
                 Text = "WACCA LAUNCHER",
@@ -267,9 +258,9 @@ namespace SpinWheelApp
                 FontWeight = FontWeights.Bold,
                 Foreground = FreezeBrush(Color.FromRgb(0xE8, 0xF2, 0xFF)),
                 TextAlignment = TextAlignment.Center,
-                Width = 360
+                Width = 320
             };
-            Place(headerLabel, CenterX - 180, 150);
+            Place(headerLabel, CenterX - 160, 144);
             archHost.Children.Add(headerLabel);
 
             archHost.CacheMode = new BitmapCache();
@@ -555,24 +546,24 @@ namespace SpinWheelApp
         {
             var tickerBg = new Border
             {
-                Width = 604,
+                Width = 500,
                 Height = 28,
                 CornerRadius = new CornerRadius(14),
                 Background = FreezeBrush(Color.FromArgb(0xB0, 0x08, 0x04, 0x18)),
                 BorderBrush = FreezeBrush(Color.FromArgb(0x55, 0x9F, 0xB8, 0xFF)),
                 BorderThickness = new Thickness(1.0)
             };
-            Place(tickerBg, CenterX - 302, 774);
+            Place(tickerBg, CenterX - 250, 774);
             _interior.Children.Add(tickerBg);
 
             _marqueeClip = new Canvas
             {
-                Width = 580,
+                Width = 476,
                 Height = 28,
                 ClipToBounds = true,
                 IsHitTestVisible = false
             };
-            Place(_marqueeClip, CenterX - 290, 774);
+            Place(_marqueeClip, CenterX - 238, 774);
 
             _marquee = new TextBlock
             {

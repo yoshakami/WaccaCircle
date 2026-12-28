@@ -1049,40 +1049,34 @@ namespace SpinWheelApp
         /// </summary>
         private void BuildConnectorStems()
         {
-            var stemBrush = FreezeBrush(Color.FromArgb(0x90, 0x8A, 0xCD, 0x0D));
-            var dotBrush = FreezeBrush(Color.FromRgb(0x90, 0xFF, 0x18));
+            var stemBrush = FreezeBrush(Color.FromArgb(0x90, 0xCF, 0xDC, 0xFF)); // white/silver like video_1
+            var dotBrush = FreezeBrush(GamesAccent);
 
             double[] miniX = { 334, 382, 436, 500, 564, 618, 666 };
-            double[] miniBottomY = { 347, 343, 340, 342, 340, 343, 347 };
-            double[] wheelTopY = { 470, 460, 430, 372, 430, 460, 470 };
+            double[] miniY = { 329, 322, 317, 314, 317, 322, 329 };
+            double[] miniS = { 36, 42, 46, 56, 46, 42, 36 };
 
-            for (int i = 0; i < 7; i++)
+            // Only fan the 5 visible slots (1..5); slots 0 and 6 are off-screen / clipped
+            for (int i = 1; i <= 5; i++)
             {
-                double x = miniX[i];
-                double y0 = miniBottomY[i];
-                double y1 = wheelTopY[i];
-                if (y1 <= y0) y1 = y0 + 8;
+                double x0 = miniX[i];
+                double y0 = miniY[i] + miniS[i] * 0.5;
+                double x1 = SlotX[i];
+                double y1 = WheelY - BaseThumbSize * SlotScale[i] * 0.5;
 
-                var stem = new Line
+                _miniLayer.Children.Add(new Line
                 {
-                    X1 = x,
+                    X1 = x0,
                     Y1 = y0,
-                    X2 = x,
+                    X2 = x1,
                     Y2 = y1,
                     Stroke = stemBrush,
-                    StrokeThickness = 1.4,
+                    StrokeThickness = (i == 3) ? 2.0 : 1.3,
                     IsHitTestVisible = false
-                };
-                _miniLayer.Children.Add(stem);
+                });
 
-                var dot = new Ellipse
-                {
-                    Width = 5.0,
-                    Height = 5.0,
-                    Fill = dotBrush,
-                    IsHitTestVisible = false
-                };
-                Place(dot, x - 2.5, y1 - 2.5);
+                var dot = new Ellipse { Width = 5, Height = 5, Fill = dotBrush, IsHitTestVisible = false };
+                Place(dot, x1 - 2.5, y1 - 2.5);
                 _miniLayer.Children.Add(dot);
             }
         }
@@ -1437,7 +1431,36 @@ namespace SpinWheelApp
             Place(badge, bx - 14, by - 14);
             return badge;
         }
+        // Overload for tabs that don't need the label reference:
+        private Border BuildCurvedRimTab(
+            string text, double startDeg, double endDeg, double rIn, double rOut,
+            Color top, Color core, Color bottom, Color glowColor,
+            double textRotDeg, double fontSize, double pulseDelaySec,
+            Action onClick, double? badgeAngleDeg = null, UIElement badgeIcon = null, int zIndex = 120)
+        {
+            return BuildCurvedRimTab(text, startDeg, endDeg, rIn, rOut, top, core, bottom, glowColor,
+                textRotDeg, fontSize, pulseDelaySec, onClick, out _, badgeAngleDeg, badgeIcon, zIndex);
+        }
 
+        private void UpdateSwitchVisual()
+        {
+            if (_switchText != null)
+                _switchText.Text = _isWaccaMode ? "Other Games" : "Wacca";
+            // Le libellé est porté par le TextBlock interne du gabarit d'onglet.
+            var grid = _switchButton.Child as Grid;
+            if (grid != null)
+            {
+                foreach (var child in grid.Children)
+                {
+                    var tb = child as TextBlock;
+                    if (tb != null)
+                    {
+                        tb.Text = _isWaccaMode ? "Other Games" : "Wacca";
+                        break;
+                    }
+                }
+            }
+        }
         private Border BuildCurvedRimTab(
             string text,
             double startDeg, double endDeg,
@@ -1445,10 +1468,11 @@ namespace SpinWheelApp
             Color top, Color core, Color bottom, Color glowColor,
             double textRotDeg, double fontSize,
             double pulseDelaySec,
-            Action onClick,
+            Action onClick, out TextBlock labelOut,
             double? badgeAngleDeg = null, UIElement badgeIcon = null,
             int zIndex = 120)
         {
+            labelOut = null;
             double midDeg = (startDeg + endDeg) * 0.5;
             double rMid = (rIn + rOut) * 0.5;
             double midRad = midDeg * Math.PI / 180.0;
@@ -1531,6 +1555,7 @@ namespace SpinWheelApp
                 labelHost.Children.Add(label);
                 Place(labelHost, midX - 70, midY - 20);
                 root.Children.Add(labelHost);
+                labelOut = label;
             }
 
             // 7) Optional circular white icon badge aligned cleanly along the arc radius
@@ -1839,154 +1864,23 @@ namespace SpinWheelApp
         private static readonly Color RimRedMagentaEdge = Color.FromRgb(0xC6, 0x0A, 0x73);
         private static readonly Color RimRedMagentaDim = Color.FromRgb(0x73, 0x04, 0x70);
 
-        /// <summary>
-        /// Fabrique un onglet rouge lumineux semi-transparent du pourtour interne
-        /// (rectangle incliné, PAS de bulle ovale) : halo externe qui bave sur le bleu nuit,
-        /// corps en dégradé basse-alpha, texte blanc gras incliné le long de l'arc.
-        /// </summary>
-        private Border BuildRedRimTab(string text, double centerX, double centerY,
-            double width, double height, double rotationDeg, Action onClick)
-        {
-            var host = new Border
-            {
-                Width = width,
-                Height = height,
-                Background = Brushes.Transparent,
-                Cursor = Cursors.Hand,
-                RenderTransformOrigin = new Point(0.5, 0.5),
-                RenderTransform = new RotateTransform(rotationDeg)
-            };
-
-            var scale = new ScaleTransform(1.0, 1.0);
-            var grid = new Grid
-            {
-                IsHitTestVisible = false,
-                RenderTransformOrigin = new Point(0.5, 0.5),
-                RenderTransform = scale
-            };
-
-            var glow = new Border
-            {
-                Width = width + 26,
-                Height = height + 22,
-                CornerRadius = new CornerRadius(10),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false
-            };
-            var glowBrush = new RadialGradientBrush
-            {
-                GradientOrigin = new Point(0.5, 0.5),
-                Center = new Point(0.5, 0.5),
-                RadiusX = 0.72,
-                RadiusY = 0.85
-            };
-            glowBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x66, RimRedBleed.R, RimRedBleed.G, RimRedBleed.B), 0.0));
-            glowBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x33, RimRedCore.R, RimRedCore.G, RimRedCore.B), 0.55));
-            glowBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, RimRedDim.R, RimRedDim.G, RimRedDim.B), 1.0));
-            glowBrush.Freeze();
-            glow.Background = glowBrush;
-            grid.Children.Add(glow);
-
-            var bodyBrush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
-            bodyBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x8A, RimRedCore.R, RimRedCore.G, RimRedCore.B), 0.0));
-            bodyBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x9E, RimRedEdge.R, RimRedEdge.G, RimRedEdge.B), 1.0));
-            bodyBrush.Freeze();
-
-            grid.Children.Add(new Border
-            {
-                Width = width,
-                Height = height,
-                CornerRadius = new CornerRadius(6),
-                Background = bodyBrush,
-                BorderBrush = FreezeBrush(Color.FromArgb(0xB8, RimRedBleed.R, RimRedBleed.G, RimRedBleed.B)),
-                BorderThickness = new Thickness(1.4),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false
-            });
-
-            grid.Children.Add(new Border
-            {
-                Width = width,
-                Height = height,
-                CornerRadius = new CornerRadius(6),
-                Background = MakePulseBrush(Color.FromArgb(0x00, 0xFF, 0x52, 0x70), Color.FromArgb(0x46, 0xFF, 0x5C, 0x7C)),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false
-            });
-
-            var hoverBrush = new SolidColorBrush(Color.FromArgb(0x00, 0xFF, 0x6E, 0x88));
-            grid.Children.Add(new Border
-            {
-                Width = width,
-                Height = height,
-                CornerRadius = new CornerRadius(6),
-                Background = hoverBrush,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false
-            });
-
-            grid.Children.Add(MakeIdleSheenLayer(width, height, new CornerRadius(6),
-                Color.FromRgb(0xFF, 0xA8, 0xBC), 4.6, centerX > 500 ? 1.5 : 0.3, 0x42));
-
-            var flashBrush = new SolidColorBrush(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF));
-            grid.Children.Add(new Border
-            {
-                Width = width,
-                Height = height,
-                CornerRadius = new CornerRadius(6),
-                Background = flashBrush,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false
-            });
-
-            // Conservé comme enfant direct de grid pour UpdateSwitchVisual().
-            grid.Children.Add(new TextBlock
-            {
-                Text = text,
-                FontSize = 17,
-                FontWeight = FontWeights.Bold,
-                Foreground = FreezeBrush(Colors.White),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false
-            });
-
-            host.Child = grid;
-
-            if (onClick != null)
-                host.MouseLeftButtonUp += (s, e) => onClick();
-
-            AttachInteractiveFeedback(
-                host,
-                scale,
-                hoverBrush, Color.FromArgb(0x52, 0xFF, 0x68, 0x85),
-                flashBrush, Color.FromArgb(0xB0, 0xFF, 0xFF, 0xFF),
-                1.06, 0.93);
-
-            Place(host, centerX - width / 2.0, centerY - height / 2.0);
-            Panel.SetZIndex(host, 120);
-            _sceneCanvas.Children.Add(host);
-            return host;
-        }
-
         private void BuildSwitchButton()
         {
-            // Étape 5 : la bulle ovale cyan est supprimée. L'onglet de bascule
-            // « Wacca » / « Other Games » est désormais un onglet rouge lumineux incliné
-            // sur le pourtour interne supérieur droit (miroir de « Settings »).
-            _switchButton = BuildRedRimTab("Wacca", 775, 212, 134, 34, 16, ToggleGameFolder);
-            _switchText = null;
+            // Top-right arc: 308°..334° (mid 321° -> clockwise tangent +51°)
+            _switchButton = BuildCurvedRimTab(
+                "Wacca", 308, 334, 402, 440,
+                RimRedMagentaCore, RimRedMagentaBleed, RimRedMagentaEdge, RimRedMagentaDim,
+                51, 17, 1.2, ToggleGameFolder, out _switchText);
         }
 
         /// <summary>Étape 5 : onglet rouge « Settings » sur le pourtour interne supérieur gauche.</summary>
         private void BuildSettingsTab()
         {
-            BuildRedRimTab("Settings", 225, 212, 134, 34, -16, OpenSettingsSubmenu);
+            // Top-left arc: 206°..232° (mid 219° -> clockwise tangent -51°)
+            BuildCurvedRimTab(
+                "Settings", 206, 232, 402, 440,
+                RimRedMagentaCore, RimRedMagentaBleed, RimRedMagentaEdge, RimRedMagentaDim,
+                -51, 17, 0.0, OpenSettingsSubmenu);
         }
 
         /// <summary>
@@ -2015,141 +1909,18 @@ namespace SpinWheelApp
         /// </summary>
         private void BuildVersionTabs()
         {
-            BuildVersionTab(true, 94, 425, 40, 128, -10, -1);   // gauche : Version -
-            BuildVersionTab(false, 906, 425, 40, 128, 10, 1);   // droite : Version +
-        }
+            // Left arc (166°..194°, mid 180°) & right arc (-14°..14°, mid 0°)
+            BuildCurvedRimTab(
+                "Version -", 166, 194, 406, 442,
+                Color.FromRgb(0x70, 0xAA, 0xC1), Color.FromRgb(0x52, 0x8F, 0xA8), Color.FromRgb(0x4C, 0x4A, 0x4B), Color.FromRgb(0x52, 0xE6, 0xFF),
+                -90, 15, 0.6, () => JumpToVersionBlock(-1),
+                badgeAngleDeg: 190, badgeIcon: MakeTriArrow(false), zIndex: 118);
 
-        private void BuildVersionTab(bool left, double centerX, double centerY,
-            double width, double height, double rotationDeg, int dir)
-        {
-            var host = new Border
-            {
-                Width = width,
-                Height = height,
-                Background = Brushes.Transparent,
-                Cursor = Cursors.Hand,
-                RenderTransformOrigin = new Point(0.5, 0.5),
-                RenderTransform = new RotateTransform(rotationDeg)
-            };
-
-            var scale = new ScaleTransform(1.0, 1.0);
-            var grid = new Grid
-            {
-                IsHitTestVisible = false,
-                RenderTransformOrigin = new Point(0.5, 0.5),
-                RenderTransform = scale
-            };
-
-            var bodyBrush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
-            bodyBrush.GradientStops.Add(new GradientStop(Color.FromRgb(left ? (byte)0x70 : (byte)0x6F, 0xAA, left ? (byte)0xC1 : (byte)0xC0), 0.0));
-            bodyBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0xC8, 0x4C, 0x4A, 0x4B), 1.0));
-            bodyBrush.Freeze();
-
-            grid.Children.Add(new Border
-            {
-                Width = width,
-                Height = height,
-                CornerRadius = new CornerRadius(8),
-                Background = bodyBrush,
-                BorderBrush = FreezeBrush(Color.FromArgb(0x98, 0xFF, 0xFF, 0xFF)),
-                BorderThickness = new Thickness(1.2),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false
-            });
-
-            grid.Children.Add(new Border
-            {
-                Width = width,
-                Height = height,
-                CornerRadius = new CornerRadius(8),
-                Background = MakePulseBrush(Color.FromArgb(0x00, 0x52, 0xE6, 0xFF), Color.FromArgb(0x42, 0x8F, 0xF0, 0xFF)),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false
-            });
-
-            var hoverBrush = new SolidColorBrush(Color.FromArgb(0x00, 0x8F, 0xF0, 0xFF));
-            grid.Children.Add(new Border
-            {
-                Width = width,
-                Height = height,
-                CornerRadius = new CornerRadius(8),
-                Background = hoverBrush,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false
-            });
-
-            grid.Children.Add(MakeIdleSheenLayer(width, height, new CornerRadius(8),
-                Color.FromRgb(0xB8, 0xF6, 0xFF), 4.8, left ? 0.6 : 1.9, 0x40));
-
-            var flashBrush = new SolidColorBrush(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF));
-            grid.Children.Add(new Border
-            {
-                Width = width,
-                Height = height,
-                CornerRadius = new CornerRadius(8),
-                Background = flashBrush,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false
-            });
-
-            var badge = new Grid
-            {
-                Width = 30,
-                Height = 30,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, -15, 0, 0),
-                IsHitTestVisible = false
-            };
-            badge.Children.Add(new Ellipse
-            {
-                Width = 30,
-                Height = 30,
-                Fill = FreezeBrush(Colors.White),
-                Stroke = FreezeBrush(Color.FromArgb(0x80, 0x00, 0x00, 0x00)),
-                StrokeThickness = 1.2
-            });
-            badge.Children.Add(new Polygon
-            {
-                Points = left
-                    ? new PointCollection { new Point(10, 0), new Point(10, 14), new Point(0, 7) }
-                    : new PointCollection { new Point(0, 0), new Point(0, 14), new Point(10, 7) },
-                Fill = FreezeBrush(Color.FromRgb(0x00, 0x00, 0x00)),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = left ? new Thickness(0, 0, 2, 0) : new Thickness(2, 0, 0, 0)
-            });
-            grid.Children.Add(badge);
-
-            grid.Children.Add(new TextBlock
-            {
-                Text = left ? "Version -" : "Version +",
-                FontSize = 15,
-                FontWeight = FontWeights.Bold,
-                Foreground = FreezeBrush(Colors.White),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 14, 0, 0),
-                LayoutTransform = new RotateTransform(left ? -90 : 90),
-                IsHitTestVisible = false
-            });
-
-            host.Child = grid;
-            host.MouseLeftButtonUp += (s, e) => JumpToVersionBlock(dir);
-            AttachInteractiveFeedback(
-                host,
-                scale,
-                hoverBrush, Color.FromArgb(0x4C, 0x8F, 0xF0, 0xFF),
-                flashBrush, Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF),
-                1.06, 0.93);
-
-            Place(host, centerX - width / 2.0, centerY - height / 2.0);
-            Panel.SetZIndex(host, 118);
-            _sceneCanvas.Children.Add(host);
+            BuildCurvedRimTab(
+                "Version +", -14, 14, 406, 442,
+                Color.FromRgb(0x6F, 0xAA, 0xC0), Color.FromRgb(0x52, 0x8F, 0xA8), Color.FromRgb(0x4C, 0x4A, 0x4B), Color.FromRgb(0x52, 0xE6, 0xFF),
+                90, 15, 1.8, () => JumpToVersionBlock(1),
+                badgeAngleDeg: -10, badgeIcon: MakeTriArrow(true), zIndex: 118);
         }
 
         /// <summary>
@@ -2211,153 +1982,23 @@ namespace SpinWheelApp
         /// <summary>Étape 5 : onglet « Retour » (bas-gauche) — ferme l'GUI / retourne à WaccaCircle32.</summary>
         private void BuildRetourTab()
         {
-            BuildGradientRimTab("Retour", 197, 777, 126, 38, 42, CloseTheApp,
-                Color.FromRgb(0xC0, 0x10, 0x75), Color.FromRgb(0xA9, 0x01, 0x73), Color.FromRgb(0x93, 0x00, 0x67),
-                true, false);
+            // Bottom-left arc: 132°..158° (mid 145° -> upright tangent +55°)
+            BuildCurvedRimTab(
+                "Retour", 132, 158, 402, 440,
+                Color.FromRgb(0xC0, 0x10, 0x75), Color.FromRgb(0xA9, 0x01, 0x73), Color.FromRgb(0x93, 0x00, 0x67), Color.FromRgb(0xE3, 0x00, 0xA2),
+                55, 17, 0.9, CloseTheApp,
+                badgeAngleDeg: 154, badgeIcon: BuildUndoIcon(), zIndex: 118);
         }
 
         /// <summary>Étape 5 : onglet « Trier » (bas-droite) — ouvre la superposition de tri en éventail.</summary>
         private void BuildTrierTab()
         {
-            BuildGradientRimTab("Trier", 808, 777, 126, 38, -42, OpenSortOverlay,
-                Color.FromRgb(0x98, 0xAD, 0x6D), Color.FromRgb(0x7C, 0xAD, 0xB0), Color.FromRgb(0x76, 0xAA, 0xB7),
-                false, true);
-        }
-
-        /// <summary>
-        /// Gabarit d'onglet du pourtour avec dégradé 3 arrêts, pastille circulaire blanche
-        /// (icône noire) et libellé blanc incliné. <paramref name="badgeAtTopLeft"/> place la
-        /// pastille en haut-gauche (Retour) ou en bas-gauche (Trier) ;
-        /// <paramref name="sortIcon"/> dessine une icône de tri sinon une flèche demi-tour.
-        /// </summary>
-        private void BuildGradientRimTab(string text, double centerX, double centerY,
-            double width, double height, double rotationDeg, Action onClick,
-            Color top, Color core, Color bottom, bool badgeAtTopLeft, bool sortIcon)
-        {
-            var host = new Border
-            {
-                Width = width,
-                Height = height,
-                Background = Brushes.Transparent,
-                Cursor = Cursors.Hand,
-                RenderTransformOrigin = new Point(0.5, 0.5),
-                RenderTransform = new RotateTransform(rotationDeg)
-            };
-
-            var scale = new ScaleTransform(1.0, 1.0);
-            var grid = new Grid
-            {
-                IsHitTestVisible = false,
-                RenderTransformOrigin = new Point(0.5, 0.5),
-                RenderTransform = scale
-            };
-
-            var bodyBrush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
-            bodyBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0xE6, top.R, top.G, top.B), 0.0));
-            bodyBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0xF2, core.R, core.G, core.B), 0.5));
-            bodyBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0xE6, bottom.R, bottom.G, bottom.B), 1.0));
-            bodyBrush.Freeze();
-
-            grid.Children.Add(new Border
-            {
-                Width = width,
-                Height = height,
-                CornerRadius = new CornerRadius(8),
-                Background = bodyBrush,
-                BorderBrush = FreezeBrush(Color.FromArgb(0x98, 0xFF, 0xFF, 0xFF)),
-                BorderThickness = new Thickness(1.2),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false
-            });
-
-            byte pR = (byte)Math.Min(255, core.R + 48);
-            byte pG = (byte)Math.Min(255, core.G + 48);
-            byte pB = (byte)Math.Min(255, core.B + 48);
-            grid.Children.Add(new Border
-            {
-                Width = width,
-                Height = height,
-                CornerRadius = new CornerRadius(8),
-                Background = MakePulseBrush(Color.FromArgb(0x00, pR, pG, pB), Color.FromArgb(0x46, pR, pG, pB)),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false
-            });
-
-            var hoverBrush = new SolidColorBrush(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF));
-            grid.Children.Add(new Border
-            {
-                Width = width,
-                Height = height,
-                CornerRadius = new CornerRadius(8),
-                Background = hoverBrush,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false
-            });
-
-            grid.Children.Add(MakeIdleSheenLayer(width, height, new CornerRadius(8),
-                Color.FromRgb(0xFF, 0xFF, 0xFF), 5.0, badgeAtTopLeft ? 0.9 : 2.2, 0x3E));
-
-            var flashBrush = new SolidColorBrush(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF));
-            grid.Children.Add(new Border
-            {
-                Width = width,
-                Height = height,
-                CornerRadius = new CornerRadius(8),
-                Background = flashBrush,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false
-            });
-
-            var badge = new Grid
-            {
-                Width = 30,
-                Height = 30,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = badgeAtTopLeft ? VerticalAlignment.Top : VerticalAlignment.Bottom,
-                Margin = badgeAtTopLeft ? new Thickness(4, -14, 0, 0) : new Thickness(4, 0, 0, -14),
-                IsHitTestVisible = false
-            };
-            badge.Children.Add(new Ellipse
-            {
-                Width = 30,
-                Height = 30,
-                Fill = FreezeBrush(Colors.White),
-                Stroke = FreezeBrush(Color.FromArgb(0x80, 0x00, 0x00, 0x00)),
-                StrokeThickness = 1.2
-            });
-            UIElement icon = sortIcon ? BuildSortIcon() : (UIElement)BuildUndoIcon();
-            ((FrameworkElement)icon).HorizontalAlignment = HorizontalAlignment.Center;
-            ((FrameworkElement)icon).VerticalAlignment = VerticalAlignment.Center;
-            badge.Children.Add(icon);
-            grid.Children.Add(badge);
-
-            grid.Children.Add(new TextBlock
-            {
-                Text = text,
-                FontSize = 17,
-                FontWeight = FontWeights.Bold,
-                Foreground = FreezeBrush(Colors.White),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false
-            });
-
-            host.Child = grid;
-            if (onClick != null) host.MouseLeftButtonUp += (s, e) => onClick();
-            AttachInteractiveFeedback(
-                host,
-                scale,
-                hoverBrush, Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF),
-                flashBrush, Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF),
-                1.06, 0.93);
-
-            Place(host, centerX - width / 2.0, centerY - height / 2.0);
-            Panel.SetZIndex(host, 118);
-            _sceneCanvas.Children.Add(host);
+            // Bottom-right arc: 22°..48° (mid 35° -> upright tangent -55°)
+            BuildCurvedRimTab(
+                "Trier", 22, 48, 402, 440,
+                Color.FromRgb(0x98, 0xAD, 0x6D), Color.FromRgb(0x7C, 0xAD, 0xB0), Color.FromRgb(0x76, 0xAA, 0xB7), Color.FromRgb(0x70, 0xD8, 0xFF),
+                -55, 17, 2.1, OpenSortOverlay,
+                badgeAngleDeg: 26, badgeIcon: BuildSortIcon(), zIndex: 118);
         }
 
         /// <summary>Icône demi-tour / annulation (↩) noire pour l'onglet « Retour ».</summary>
@@ -2442,24 +2083,7 @@ namespace SpinWheelApp
             SetSortMode(mode, true);
         }
 
-        private void UpdateSwitchVisual()
-        {
-            if (_switchButton == null) return;
-            // Le libellé est porté par le TextBlock interne du gabarit d'onglet.
-            var grid = _switchButton.Child as Grid;
-            if (grid != null)
-            {
-                foreach (var child in grid.Children)
-                {
-                    var tb = child as TextBlock;
-                    if (tb != null)
-                    {
-                        tb.Text = _isWaccaMode ? "Other Games" : "Wacca";
-                        break;
-                    }
-                }
-            }
-        }
+        
 
         private void BuildEmptyOverlay()
         {

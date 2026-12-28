@@ -1561,7 +1561,14 @@ namespace SpinWheelApp
                 };
                 _sortOverlay.Confirmed += OnSortOverlayConfirmed;
                 _sortOverlay.Cancelled += CloseSortOverlay;
-                _sortOverlay.DefaultRequested += () => { if (_sortOverlay != null) _sortOverlay.SetApplied(ParamStoredInRam.SortDefault); };
+                // "défaut" RÉINITIALISE le mode de tri réellement appliqué : il faut
+                // repasser par SetSortMode pour re-trie r le catalogue ET persister,
+                // sinon la pastille State 3 se repeindrait sans effet sur la roue.
+                _sortOverlay.DefaultRequested += () =>
+                {
+                    SetSortMode(ParamStoredInRam.SortDefault, true);
+                    if (_sortOverlay != null) _sortOverlay.SetApplied(ParamStoredInRam.SortDefault);
+                };
                 Place(_sortOverlay, 0, 0);
                 Panel.SetZIndex(_sortOverlay, 300);
                 _sceneCanvas.Children.Add(_sortOverlay);

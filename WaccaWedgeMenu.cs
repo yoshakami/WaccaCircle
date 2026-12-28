@@ -214,11 +214,15 @@ namespace SpinWheelApp
                 _switchBtn.BorderBrush = _isWaccaMode ? MagentaBrush : CyanBrush;
         }
 
-        // ================= backdrop (fullscreen black) =================
+        // ================= backdrop (fullscreen dark) =================
         private void BuildBlackBackdrop()
         {
-            // Oversized black rect so even ultrawide/letterboxed windows stay fully masked
-            var black = new Rectangle { Width = D * 5, Height = D * 5, Fill = Brushes.Black };
+            // ÉTAPE 2 : fond opaque #050312 à ~0.97 alpha couvrant TOUT le viewport pour
+            // qu'AUCUN bouton/vignette de l'écran principal ne transparaisse derrière le
+            // sous-menu. Rectangle surdimensionné pour masquer aussi les fenêtres 21:9.
+            var bg = new SolidColorBrush(Color.FromArgb(0xF7, 0x05, 0x03, 0x12));
+            bg.Freeze();
+            var black = new Rectangle { Width = D * 5, Height = D * 5, Fill = bg };
             Canvas.SetLeft(black, -D * 2);
             Canvas.SetTop(black, -D * 2);
             _root.Children.Add(black);
@@ -324,16 +328,20 @@ namespace SpinWheelApp
             double nd = Norm(midDeg);
             if (nd > 90 && nd < 270) rot += 180;
 
-            double maxTextW = (ROut - RIn) - 16;
+            // ÉTAPE 2 : la bande ROut-RIn=100 ne laissait que 84 px -> « WaccaCircl… ».
+            // On autorise un texte plus large (déborde légèrement au-delà des arcs, le wedge
+            // étant lui-même centré) et on réduit la police pour que les noms longs
+            // (WaccaCircleLauncher / WaccaCircleTaiko) tiennent sans troncature.
+            double maxTextW = (ROut - RIn) + 44;
             var t = new TextBlock
             {
                 Text = label,
-                FontSize = selected ? 13 : 10,
+                FontSize = selected ? 11.5 : 9.5,
                 FontWeight = selected ? FontWeights.Bold : FontWeights.Medium,
                 Foreground = selected ? InkBrush : WhiteBrush,
                 Width = maxTextW,
                 TextAlignment = TextAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextTrimming = TextTrimming.None,
                 RenderTransformOrigin = new Point(0.5, 0.5),
                 RenderTransform = new RotateTransform(rot),
                 IsHitTestVisible = false
@@ -498,8 +506,11 @@ namespace SpinWheelApp
             Canvas.SetTop(_switchBtn, 10);
             _frame.Children.Add(_switchBtn);
 
-            Pill("Retour", TitlePinkBrush, 30, D - 52, FireCancel);
-            Pill("défaut", DescBlueBrush, D - 92, _cy - 10, FireDefault);
+            // ÉTAPE 2 : les pilules héritées « Retour » / « défaut » / « OK » sont repositionnées
+            // dans la zone centrale libre (sous le moyeu, au-dessus du bord) pour ne JAMAIS
+            // chevaucher les libellés des quartiers (ex. « envers », Cemu).
+            Pill("Retour", TitlePinkBrush, 44, D - 40, FireCancel);
+            Pill("défaut", DescBlueBrush, D - 106, _cy - 10, FireDefault);
 
             // OK + sunburst in one unified clickable container
             var okBtn = new Canvas

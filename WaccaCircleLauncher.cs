@@ -1637,6 +1637,9 @@ namespace SpinWheelApp
                 _sceneCanvas.Children.Add(_sortOverlay);
             }
             _sortOverlay.Show(ParamStoredInRam.SortMode);
+            // ÉTAPE 2 : la pastille « IO4 · FLÈCHES / BAGUE LILY » n'appartient QU'au sous-menu
+            // Réglages. Elle doit être masquée sur l'écran principal ET pendant le tri (Trier).
+            ShowSettingsModeBadge(false);
         }
 
         private void CloseSortOverlay()
@@ -2240,8 +2243,18 @@ namespace SpinWheelApp
             _wedgeMenu.DefaultRequested += () => { ApplyWedgeChoice(WaccaMenuData.GetDefaultValue(_arrowMode)); _wedgeMenu.Hide(); if (_background != null) _background.SetArrowsVisible(true); };
             _wedgeMenu.SourceSwitchRequested += waccaMode => { LoadFolder(waccaMode); };
             _sceneCanvas.Children.Add(_wedgeMenu);
-            _wedgeMenu.HorizontalAlignment = HorizontalAlignment.Stretch;
-            _wedgeMenu.VerticalAlignment = VerticalAlignment.Stretch;
+            // ÉTAPE 2 : sur un Canvas, HorizontalAlignment=Stretch ne résout PAS la taille ->
+            // le Viewbox (D=560) s'affichait brut en (0,0) avec son centre en (280,280).
+            // On force une boîte 1000x1000 ancrée en (0,0) ; Stretch=Uniform centre alors le
+            // disque 560x560 EXACTEMENT en (500,500) et le remplit. ZIndex 500 = au-dessus de
+            // TOUT l'écran principal (Settings/Wacca/Version/cards/Retour/Trier/決定/wedges/marquee).
+            _wedgeMenu.Width = 1000;
+            _wedgeMenu.Height = 1000;
+            Canvas.SetLeft(_wedgeMenu, 0);
+            Canvas.SetTop(_wedgeMenu, 0);
+            _wedgeMenu.HorizontalAlignment = HorizontalAlignment.Left;
+            _wedgeMenu.VerticalAlignment = VerticalAlignment.Top;
+            Panel.SetZIndex(_wedgeMenu, 500);
             _wedgeMenu.Hide();
         }
 

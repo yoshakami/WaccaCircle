@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 
 namespace SpinWheelApp
@@ -132,7 +133,6 @@ namespace SpinWheelApp
         {
             Stop();
         }
-
         private void BuildInteriorBackdrop()
         {
             var bgHost = new Canvas { Width = DesignW, Height = DesignH, IsHitTestVisible = false };
@@ -344,40 +344,20 @@ namespace SpinWheelApp
 
             _interior.Children.Add(hwHost);
         }
-
         private void BuildGlow()
         {
-            // Corrige le bug de pivot : une Ellipse dimensionnée (2*rg) centrée sur
-            // (CenterX - rg, WheelCenterY - rg) garde son RenderTransformOrigin=(0.5,0.5)
-            // exactement au centre lors du ScaleTransform.
             double rg = 196.0;
-            _glowStopInner = new GradientStop(Color.FromArgb(0x00, _accent.R, _accent.G, _accent.B), 0.35);
-            _glowStopMid = new GradientStop(Color.FromArgb(0xC8, _accent.R, _accent.G, _accent.B), 0.68);
-            _glowStopOuter = new GradientStop(Color.FromArgb(0x00, _accent.R, _accent.G, _accent.B), 1.0);
-
-            _glowBrush = new RadialGradientBrush
-            {
-                GradientOrigin = new Point(0.5, 0.5),
-                Center = new Point(0.5, 0.5),
-                RadiusX = 0.5,
-                RadiusY = 0.5
-            };
-            _glowBrush.GradientStops.Add(_glowStopInner);
-            _glowBrush.GradientStops.Add(_glowStopMid);
-            _glowBrush.GradientStops.Add(_glowStopOuter);
-            // NOTE: do NOT Freeze() - SetAccent() mutates the GradientStops above.
-
             _glow = new Ellipse
             {
                 Width = rg * 2.0,
                 Height = rg * 2.0,
-                Fill = _glowBrush,
                 RenderTransformOrigin = new Point(0.5, 0.5),
                 RenderTransform = _glowScale,
                 IsHitTestVisible = false
             };
             Place(_glow, CenterX - rg, WheelCenterY - rg);
             _interior.Children.Add(_glow);
+            SetAccent(_accent);
         }
 
         private void BuildBottomDeck()
@@ -634,13 +614,44 @@ namespace SpinWheelApp
         // jaune centrale ne fait plus partie du décor vectoriel (aucun appel restant).
         // Le pad « 決定 » est désormais redessiné par le launcher (pad magenta
         // translucide, STEP 4).
+        private const int RingWedgeCount = 24;
+        private Path[] _ringPaths;
 
         private void BuildRing()
         {
+            _ringHost.Children.Clear();
+            _ringPaths = new Path[RingWedgeCount];
+            double step = 360.0 / RingWedgeCount;
+            const double overlap = 0.35; // prevents sub-pixel AA seams while rotating
+
+            for (int i = 0; i < RingWedgeCount; i++)
+            {
+                double a0 = i * step;
+                double a1 = a0 + step;
+                double r0 = a0 * Math.PI / 180.0 - Math.PI / 2.0;
+                double r1 = (a1 + overlap) * Math.PI / 180.0 - Math.PI / 2.0;
+
+                Point oA = new Point(CenterX + RingOuterRadius * Math.Cos(r0), CenterY + RingOuterRadius * Math.Sin(r0));
+                Point oB = new Point(CenterX + RingOuterRadius * Math.Cos(r1), CenterY + RingOuterRadius * Math.Sin(r1));
+                Point iB = new Point(CenterX + RingInnerRadius * Math.Cos(r1), CenterY + RingInnerRadius * Math.Sin(r1));
+                Point iA = new Point(CenterX + RingInnerRadius * Math.Cos(r0), CenterY + RingInnerRadius * Math.Sin(r0));
+
+                var fig = new PathFigure { StartPoint = oA, IsClosed = true };
+                fig.Segments.Add(new ArcSegment(oB, new Size(RingOuterRadius, RingOuterRadius), 0, false, SweepDirection.Clockwise, true));
+                fig.Segments.Add(new LineSegment(iB, true));
+                fig.Segments.Add(new ArcSegment(iA, new Size(RingInnerRadius, RingInnerRadius), 0, false, SweepDirection.Counterclockwise, true));
+                var geo = new PathGeometry();
+                geo.Figures.Add(fig);
+                geo.Freeze();
+
+                var p = new Path { Data = geo, IsHitTestVisible = false };
+                _ringPaths[i] = p;
+                _ringHost.Children.Add(p);
+            }
+
             RebuildRingColors();
+
             _ringHost.RenderTransform = _ringRot;
-            // NOTE: no BitmapCache here - _ringHost is rotated every frame by
-            // _ringRot, so caching it would re-render the bitmap each tick.
             _ringHost.CacheMode = null;
             _root.Children.Add(_ringHost);
 
@@ -671,19 +682,38 @@ namespace SpinWheelApp
 
         private void RebuildRingColors()
         {
-            _ringHost.Children.Clear();
-            double step = 360.0 / RingSegments;
+            if (_ringPaths == null) return;
+            double step = 360.0 / RingWedgeCount;
+            double rMid = (RingInnerRadius + RingOuterRadius) * 0.5;
             var neutral = Color.FromRgb(0x9F, 0xB0, 0xE8);
 
-            for (int i = 0; i < RingSegments; i++)
+            for (int i = 0; i < RingWedgeCount; i++)
             {
                 double a0 = i * step;
-                double a1 = a0 + step + 0.6;
-                Color c = HsvToColor(a0, 0.88 * _ringTint, 1.0);
-                if (_ringTint < 1.0)
-                    c = Lerp(neutral, c, _ringTint);
+                double a1 = a0 + step;
 
-                _ringHost.Children.Add(WedgePath(CenterX, CenterY, RingInnerRadius, RingOuterRadius, a0, a1, c));
+                Color c0 = HsvToColor(a0, 0.88 * _ringTint, 1.0);
+                Color c1 = HsvToColor(a1, 0.88 * _ringTint, 1.0);
+                if (_ringTint < 1.0)
+                {
+                    c0 = Lerp(neutral, c0, _ringTint);
+                    c1 = Lerp(neutral, c1, _ringTint);
+                }
+
+                double r0 = a0 * Math.PI / 180.0 - Math.PI / 2.0;
+                double r1 = a1 * Math.PI / 180.0 - Math.PI / 2.0;
+
+                var brush = new LinearGradientBrush
+                {
+                    MappingMode = BrushMappingMode.Absolute,
+                    StartPoint = new Point(CenterX + rMid * Math.Cos(r0), CenterY + rMid * Math.Sin(r0)),
+                    EndPoint = new Point(CenterX + rMid * Math.Cos(r1), CenterY + rMid * Math.Sin(r1))
+                };
+                brush.GradientStops.Add(new GradientStop(c0, 0.0));
+                brush.GradientStops.Add(new GradientStop(c1, 1.0));
+                brush.Freeze();
+
+                _ringPaths[i].Fill = brush;
             }
         }
 
@@ -758,6 +788,8 @@ namespace SpinWheelApp
             _marqueeTr.BeginAnimation(TranslateTransform.XProperty, null);
         }
 
+        private const int AmbientFps = 30;
+
         private static void BeginLoop(Animatable target, DependencyProperty prop,
                                       double from, double to, double seconds)
         {
@@ -765,6 +797,7 @@ namespace SpinWheelApp
             {
                 RepeatBehavior = RepeatBehavior.Forever
             };
+            Timeline.SetDesiredFrameRate(a, AmbientFps);
             target.BeginAnimation(prop, a);
         }
 
@@ -772,6 +805,7 @@ namespace SpinWheelApp
         {
             double halfPeriod = Math.Max(0.2, GlowPeriodSeconds / 2.0);
             var easing = new SineEase { EasingMode = EasingMode.EaseInOut };
+            easing.Freeze();
 
             var sc = new DoubleAnimation(0.96, 1.12, new Duration(TimeSpan.FromSeconds(halfPeriod)))
             {
@@ -779,6 +813,7 @@ namespace SpinWheelApp
                 RepeatBehavior = RepeatBehavior.Forever,
                 EasingFunction = easing
             };
+            Timeline.SetDesiredFrameRate(sc, AmbientFps);
             _glowScale.BeginAnimation(ScaleTransform.ScaleXProperty, sc);
             _glowScale.BeginAnimation(ScaleTransform.ScaleYProperty, sc);
 
@@ -788,6 +823,7 @@ namespace SpinWheelApp
                 RepeatBehavior = RepeatBehavior.Forever,
                 EasingFunction = easing
             };
+            Timeline.SetDesiredFrameRate(op, AmbientFps);
             _glow.BeginAnimation(UIElement.OpacityProperty, op);
         }
 
@@ -809,8 +845,10 @@ namespace SpinWheelApp
             {
                 RepeatBehavior = RepeatBehavior.Forever
             };
+            Timeline.SetDesiredFrameRate(a, AmbientFps);
             _marqueeTr.BeginAnimation(TranslateTransform.XProperty, a);
         }
+
 
         // ---- API publique -------------------------------------------------
         public void SetMarquee(string text)
@@ -828,9 +866,22 @@ namespace SpinWheelApp
         public void SetAccent(Color accent)
         {
             _accent = accent;
-            _glowStopInner.Color = Color.FromArgb(0x00, accent.R, accent.G, accent.B);
-            _glowStopMid.Color = Color.FromArgb(0xC8, accent.R, accent.G, accent.B);
-            _glowStopOuter.Color = Color.FromArgb(0x00, accent.R, accent.G, accent.B);
+
+            if (_glow != null)
+            {
+                var brush = new RadialGradientBrush
+                {
+                    GradientOrigin = new Point(0.5, 0.5),
+                    Center = new Point(0.5, 0.5),
+                    RadiusX = 0.5,
+                    RadiusY = 0.5
+                };
+                brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, accent.R, accent.G, accent.B), 0.35));
+                brush.GradientStops.Add(new GradientStop(Color.FromArgb(0xC8, accent.R, accent.G, accent.B), 0.68));
+                brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, accent.R, accent.G, accent.B), 1.0));
+                brush.Freeze();
+                _glow.Fill = brush;
+            }
 
             var railBrush = FreezeBrush(Color.FromArgb(0xB8, accent.R, accent.G, accent.B));
             if (_highwayGlowLineTop != null) _highwayGlowLineTop.Background = railBrush;

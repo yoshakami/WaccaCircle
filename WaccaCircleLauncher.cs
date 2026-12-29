@@ -310,19 +310,23 @@ namespace SpinWheelApp
         private void ApplyWheelThemeGradients(Color accent)
         {
             const double idlePulseSec = 2.6;
-            const double slotStepSec = 0.52;                        // time spent sweeping each visible main card
-            const double pauseSec = 0.80;                           // brief rest before restarting left -> right
-            const double totalPeriod = 5 * slotStepSec + pauseSec;  // 3.40 s shared loop for zero drift
+            const double slotStepSec = 0.52;
+            const double pauseSec = 0.80;
+            const double totalPeriod = 5 * slotStepSec + pauseSec;
 
             Color slate = Color.FromRgb(0x4C, 0x58, 0x7A);
             Color deepSlate = Color.FromRgb(0x28, 0x30, 0x50);
             Color bright = BlendRgb(accent, Colors.White, 0.58);
+
+            var pulseEase = new SineEase { EasingMode = EasingMode.EaseInOut };
+            pulseEase.Freeze();
 
             for (int i = 0; i < _slots.Length; i++)
             {
                 var slot = _slots[i];
                 if (slot == null) continue;
                 int dist = Math.Abs(i - 3);
+                bool visible = (i >= 1 && i <= 5);
 
                 Color hi, mid, lo;
                 byte glowA0, glowA1, sheenA;
@@ -331,77 +335,99 @@ namespace SpinWheelApp
                 if (dist == 0)
                 {
                     hi = bright; mid = accent; lo = BlendRgb(accent, deepSlate, 0.42);
-                    glowA0 = 0xD8; glowA1 = 0x6E; sheenA = 0x7A; spinSec = 3.8;
+                    glowA0 = 0xD8; glowA1 = 0x8C; sheenA = 0x7A; spinSec = 3.8;
                 }
                 else if (dist == 1)
                 {
                     hi = BlendRgb(bright, slate, 0.28); mid = BlendRgb(accent, slate, 0.42); lo = BlendRgb(accent, deepSlate, 0.68);
-                    glowA0 = 0x52; glowA1 = 0x1E; sheenA = 0x64; spinSec = 5.0;
+                    glowA0 = 0x52; glowA1 = 0x2C; sheenA = 0x64; spinSec = 5.0;
                 }
                 else
                 {
                     hi = BlendRgb(bright, slate, 0.52); mid = BlendRgb(accent, slate, 0.66); lo = deepSlate;
-                    glowA0 = 0x2A; glowA1 = 0x0C; sheenA = 0x4C; spinSec = 6.2;
+                    glowA0 = 0x2A; glowA1 = 0x14; sheenA = 0x4C; spinSec = 6.2;
                 }
 
-                slot.BorderStop0.BeginAnimation(GradientStop.ColorProperty, null);
-                slot.BorderStop1.BeginAnimation(GradientStop.ColorProperty, null);
-                slot.BorderStop2.BeginAnimation(GradientStop.ColorProperty, null);
                 slot.BorderStop0.Color = hi;
                 slot.BorderStop1.Color = mid;
                 slot.BorderStop2.Color = lo;
 
-                slot.BorderSpin.BeginAnimation(RotateTransform.AngleProperty,
-                    new DoubleAnimation(i * 51.4, i * 51.4 + 360.0, TimeSpan.FromSeconds(spinSec))
+                if (visible)
+                {
+                    var spinAnim = new DoubleAnimation(i * 51.4, i * 51.4 + 360.0, TimeSpan.FromSeconds(spinSec))
                     {
                         RepeatBehavior = RepeatBehavior.Forever
-                    });
-
-                slot.GlowStop0.BeginAnimation(GradientStop.ColorProperty, null);
-                slot.GlowStop1.BeginAnimation(GradientStop.ColorProperty, null);
-                slot.GlowStop2.BeginAnimation(GradientStop.ColorProperty, null);
-                slot.GlowStop0.Color = Color.FromArgb(glowA0, accent.R, accent.G, accent.B);
-                slot.GlowStop1.Color = Color.FromArgb(glowA1, accent.R, accent.G, accent.B);
-                slot.GlowStop2.Color = Color.FromArgb(0x00, accent.R, accent.G, accent.B);
-
-                var glowPulse = new ColorAnimationUsingKeyFrames
+                    };
+                    Timeline.SetDesiredFrameRate(spinAnim, AmbientFps);
+                    slot.BorderSpin.BeginAnimation(RotateTransform.AngleProperty, spinAnim);
+                }
+                else
                 {
-                    Duration = TimeSpan.FromSeconds(idlePulseSec),
-                    BeginTime = TimeSpan.FromSeconds(dist * 0.22),
-                    RepeatBehavior = RepeatBehavior.Forever
-                };
-                glowPulse.KeyFrames.Add(new LinearColorKeyFrame(
-                    Color.FromArgb(glowA1, accent.R, accent.G, accent.B),
-                    KeyTime.FromTimeSpan(TimeSpan.Zero)));
-                glowPulse.KeyFrames.Add(new LinearColorKeyFrame(
-                    Color.FromArgb((byte)Math.Min(255, glowA1 + (dist == 0 ? 0x4C : 0x18)), bright.R, bright.G, bright.B),
-                    KeyTime.FromTimeSpan(TimeSpan.FromSeconds(idlePulseSec * 0.5))));
-                glowPulse.KeyFrames.Add(new LinearColorKeyFrame(
-                    Color.FromArgb(glowA1, accent.R, accent.G, accent.B),
-                    KeyTime.FromTimeSpan(TimeSpan.FromSeconds(idlePulseSec))));
-                slot.GlowStop1.BeginAnimation(GradientStop.ColorProperty, glowPulse);
-
-                if (slot.CenterHalo != null && slot.CenterShadow != null && slot.CenterHaloFill != null)
-                {
-                    slot.CenterShadow.Color = accent;
-                    slot.CenterHaloFill.Color = BlendRgb(accent, Colors.White, 0.45);
-                    var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
-                    ease.Freeze();
-                    slot.CenterHalo.BeginAnimation(UIElement.OpacityProperty,
-                        new DoubleAnimation(0.58, 1.0, TimeSpan.FromSeconds(idlePulseSec * 0.5))
-                        {
-                            AutoReverse = true,
-                            RepeatBehavior = RepeatBehavior.Forever,
-                            EasingFunction = ease
-                        });
+                    slot.BorderSpin.BeginAnimation(RotateTransform.AngleProperty, null);
                 }
 
-                // Sequential white glow relay across visible cards 1 -> 2 -> 3 -> 4 -> 5
+                // Frozen radial glow + GPU-only Opacity pulse (replaces GradientStop ColorAnimation)
+                var glowBrush = new RadialGradientBrush
+                {
+                    GradientOrigin = new Point(0.5, 0.5),
+                    Center = new Point(0.5, 0.5),
+                    RadiusX = dist == 0 ? 0.54 : 0.55,
+                    RadiusY = dist == 0 ? 0.54 : 0.55
+                };
+                glowBrush.GradientStops.Add(new GradientStop(Color.FromArgb(glowA0, accent.R, accent.G, accent.B), 0.0));
+                glowBrush.GradientStops.Add(new GradientStop(Color.FromArgb(glowA1, bright.R, bright.G, bright.B), dist == 0 ? 0.62 : 0.56));
+                glowBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, accent.R, accent.G, accent.B), 1.0));
+                glowBrush.Freeze();
+                slot.Glow.Background = glowBrush;
+
+                if (visible)
+                {
+                    var opAnim = new DoubleAnimation(0.55, 1.0, TimeSpan.FromSeconds(idlePulseSec * 0.5))
+                    {
+                        BeginTime = TimeSpan.FromSeconds(dist * 0.22),
+                        AutoReverse = true,
+                        RepeatBehavior = RepeatBehavior.Forever,
+                        EasingFunction = pulseEase
+                    };
+                    Timeline.SetDesiredFrameRate(opAnim, AmbientFps);
+                    slot.Glow.BeginAnimation(UIElement.OpacityProperty, opAnim);
+                }
+                else
+                {
+                    slot.Glow.BeginAnimation(UIElement.OpacityProperty, null);
+                }
+
+                // Soft frozen radial center halo (replaces BlurRadius=34 DropShadowEffect)
+                if (slot.CenterHalo != null)
+                {
+                    var haloBrush = new RadialGradientBrush
+                    {
+                        GradientOrigin = new Point(0.5, 0.5),
+                        Center = new Point(0.5, 0.5),
+                        RadiusX = 0.55,
+                        RadiusY = 0.55
+                    };
+                    haloBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0xD0, bright.R, bright.G, bright.B), 0.45));
+                    haloBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x70, accent.R, accent.G, accent.B), 0.72));
+                    haloBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, accent.R, accent.G, accent.B), 1.0));
+                    haloBrush.Freeze();
+                    slot.CenterHalo.Background = haloBrush;
+
+                    var haloAnim = new DoubleAnimation(0.58, 1.0, TimeSpan.FromSeconds(idlePulseSec * 0.5))
+                    {
+                        AutoReverse = true,
+                        RepeatBehavior = RepeatBehavior.Forever,
+                        EasingFunction = pulseEase
+                    };
+                    Timeline.SetDesiredFrameRate(haloAnim, AmbientFps);
+                    slot.CenterHalo.BeginAnimation(UIElement.OpacityProperty, haloAnim);
+                }
+
                 slot.SheenStop.BeginAnimation(GradientStop.ColorProperty, null);
                 slot.SheenShift.BeginAnimation(TranslateTransform.XProperty, null);
                 if (slot.TravelRim != null) slot.TravelRim.BeginAnimation(UIElement.OpacityProperty, null);
 
-                if (i >= 1 && i <= 5 && i != 3)
+                if (visible && i != 3)
                 {
                     int k = i - 1;
                     double tStart = k * slotStepSec;
@@ -414,6 +440,7 @@ namespace SpinWheelApp
                         Duration = TimeSpan.FromSeconds(totalPeriod),
                         RepeatBehavior = RepeatBehavior.Forever
                     };
+                    Timeline.SetDesiredFrameRate(sheenAnim, AmbientFps);
                     sheenAnim.KeyFrames.Add(new LinearDoubleKeyFrame(-0.85, KeyTime.FromTimeSpan(TimeSpan.Zero)));
                     if (tStart > 0.0)
                         sheenAnim.KeyFrames.Add(new LinearDoubleKeyFrame(-0.85, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(tStart))));
@@ -428,10 +455,11 @@ namespace SpinWheelApp
                             Duration = TimeSpan.FromSeconds(totalPeriod),
                             RepeatBehavior = RepeatBehavior.Forever
                         };
+                        Timeline.SetDesiredFrameRate(rimAnim, AmbientFps);
                         rimAnim.KeyFrames.Add(new LinearDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
                         if (tStart > 0.0)
                             rimAnim.KeyFrames.Add(new LinearDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(tStart))));
-                        rimAnim.KeyFrames.Add(new LinearDoubleKeyFrame(dist == 0 ? 0.92 : 0.72, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(tMid))));
+                        rimAnim.KeyFrames.Add(new LinearDoubleKeyFrame(0.72, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(tMid))));
                         rimAnim.KeyFrames.Add(new LinearDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(tEnd))));
                         if (tEnd < totalPeriod)
                             rimAnim.KeyFrames.Add(new LinearDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(totalPeriod))));
@@ -446,48 +474,25 @@ namespace SpinWheelApp
                 }
             }
 
-            // Matching sequential white glow wave sweeping across all 13 mini thumbnails (0 -> 12)
-            double miniStepSec = (5.0 * slotStepSec) / MiniCount; // 0.20 s per mini thumbnail
+            // Mini strip: static borders + TravelRim pulse only (cuts 26 gradient animations)
+            double miniStepSec = (5.0 * slotStepSec) / MiniCount;
             for (int i = 0; i < _miniSlots.Length; i++)
             {
                 var ms = _miniSlots[i];
                 if (ms == null) continue;
                 int dist = Math.Abs(i - MiniCenter);
 
-                ms.BorderStop0.BeginAnimation(GradientStop.ColorProperty, null);
-                ms.BorderStop1.BeginAnimation(GradientStop.ColorProperty, null);
-                ms.BorderStop2.BeginAnimation(GradientStop.ColorProperty, null);
                 ms.BorderStop0.Color = dist == 0 ? bright : BlendRgb(bright, Color.FromRgb(0xCF, 0xDC, 0xFF), 0.45 + Math.Min(0.45, dist * 0.08));
                 ms.BorderStop1.Color = dist == 0 ? accent : BlendRgb(accent, Color.FromRgb(0x8A, 0x9E, 0xD0), 0.50 + Math.Min(0.40, dist * 0.07));
                 ms.BorderStop2.Color = dist == 0 ? BlendRgb(accent, deepSlate, 0.40) : Color.FromRgb(0x52, 0x62, 0x8E);
+                ms.BorderSpin.BeginAnimation(RotateTransform.AngleProperty, null);
 
-                ms.BorderSpin.BeginAnimation(RotateTransform.AngleProperty,
-                    new DoubleAnimation(i * (360.0 / MiniCount), i * (360.0 / MiniCount) + 360.0, TimeSpan.FromSeconds(dist == 0 ? 3.8 : 5.8))
-                    {
-                        RepeatBehavior = RepeatBehavior.Forever
-                    });
+                ms.SheenStop.Color = Colors.Transparent;
+                ms.SheenShift.BeginAnimation(TranslateTransform.XProperty, null);
 
                 double tStart = i * miniStepSec;
-                double tSheenEnd = Math.Min(totalPeriod, tStart + miniStepSec);
-                double tRimEnd = Math.Min(totalPeriod, tStart + miniStepSec * 1.45); // soft trailing tail
+                double tRimEnd = Math.Min(totalPeriod, tStart + miniStepSec * 1.45);
                 double tRimMid = tStart + (tRimEnd - tStart) * 0.45;
-
-                ms.SheenStop.BeginAnimation(GradientStop.ColorProperty, null);
-                ms.SheenShift.BeginAnimation(TranslateTransform.XProperty, null);
-                ms.SheenStop.Color = Color.FromArgb(0x90, 0xFF, 0xFF, 0xFF);
-
-                var miniSheenAnim = new DoubleAnimationUsingKeyFrames
-                {
-                    Duration = TimeSpan.FromSeconds(totalPeriod),
-                    RepeatBehavior = RepeatBehavior.Forever
-                };
-                miniSheenAnim.KeyFrames.Add(new LinearDoubleKeyFrame(-0.85, KeyTime.FromTimeSpan(TimeSpan.Zero)));
-                if (tStart > 0.0)
-                    miniSheenAnim.KeyFrames.Add(new LinearDoubleKeyFrame(-0.85, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(tStart))));
-                miniSheenAnim.KeyFrames.Add(new LinearDoubleKeyFrame(1.25, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(tSheenEnd))));
-                if (tSheenEnd < totalPeriod)
-                    miniSheenAnim.KeyFrames.Add(new LinearDoubleKeyFrame(1.25, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(totalPeriod))));
-                ms.SheenShift.BeginAnimation(TranslateTransform.XProperty, miniSheenAnim);
 
                 if (ms.TravelRim != null)
                 {
@@ -497,6 +502,7 @@ namespace SpinWheelApp
                         Duration = TimeSpan.FromSeconds(totalPeriod),
                         RepeatBehavior = RepeatBehavior.Forever
                     };
+                    Timeline.SetDesiredFrameRate(miniRimAnim, AmbientFps);
                     miniRimAnim.KeyFrames.Add(new LinearDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
                     if (tStart > 0.0)
                         miniRimAnim.KeyFrames.Add(new LinearDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(tStart))));
@@ -543,9 +549,8 @@ namespace SpinWheelApp
 
         private sealed class WheelSlot
         {
+            public Border Glow;
             public Border CenterHalo;
-            public SolidColorBrush CenterHaloFill;
-            public DropShadowEffect CenterShadow;
             public Border TravelRim;
             public Border Root;
             public Border OuterBorder;
@@ -556,9 +561,6 @@ namespace SpinWheelApp
             public GradientStop BorderStop1;
             public GradientStop BorderStop2;
             public RotateTransform BorderSpin;
-            public GradientStop GlowStop0;
-            public GradientStop GlowStop1;
-            public GradientStop GlowStop2;
             public GradientStop SheenStop;
             public TranslateTransform SheenShift;
         }
@@ -680,50 +682,60 @@ namespace SpinWheelApp
         private BitmapSource _rimSweepBmp;
         private Storyboard _rimWaveClock;
 
+        private const int AmbientFps = 30; // ambient loops only; wheel spins stay at 60 fps
+
+        private const double HaloBreathPeriodSec = 1.0; // full dim -> bright -> dim = 1s (0.5s each way; use 2.0 for 1s each way)
+        private readonly List<Image> _rimWaveSweeps = new List<Image>();
+        // Tight bounding box around the ±32° wedge centered at 0° (rIn=396..rOut=448)
+        private const double RimCropMinX = 332.0;   // rIn * cos(32°) ≈ 335.8
+        private const double RimCropMinY = -240.0;  // -rOut * sin(32°) ≈ -237.4
+        private const double RimCropW = 120.0;
+        private const double RimCropH = 480.0;
+
+        private readonly List<Geometry> _rimGeometries = new List<Geometry>();
 
         private BitmapSource GetRimSweepBitmap()
         {
             if (_rimSweepBmp != null) return _rimSweepBmp;
 
-            const int size = 500;
-            const double half = size * 0.5;
-            const double scale = size / 1000.0;
-            const double rIn = 396.0 * scale;   // covers Confirm (400) and all other tabs (402..442)
-            const double rOut = 448.0 * scale;
-            const double bandHalfDeg = 32.0;    // 64 deg smooth curved beam
+            const double scale = 0.5;
+            int bw = (int)(RimCropW * scale); // 60 px
+            int bh = (int)(RimCropH * scale); // 240 px
+            const double rIn = 396.0;
+            const double rOut = 448.0;
+            const double bandHalfDeg = 32.0;
             const byte peakAlpha = 0x98;
 
-            var pixels = new byte[size * size * 4];
-            for (int y = 0; y < size; y++)
+            var pixels = new byte[bw * bh * 4];
+            for (int y = 0; y < bh; y++)
             {
-                double dy = (y + 0.5) - half;
-                for (int x = 0; x < size; x++)
+                double dy = RimCropMinY + (y + 0.5) / scale;
+                for (int x = 0; x < bw; x++)
                 {
-                    double dx = (x + 0.5) - half;
+                    double dx = RimCropMinX + (x + 0.5) / scale;
                     double r = Math.Sqrt(dx * dx + dy * dy);
                     if (r < rIn || r > rOut) continue;
 
-                    double angDeg = Math.Atan2(dy, dx) * 180.0 / Math.PI;
-                    double diff = Math.Abs(((angDeg - RimWaveStartDeg + 540.0) % 360.0) - 180.0);
+                    double diff = Math.Abs(Math.Atan2(dy, dx) * 180.0 / Math.PI);
                     if (diff >= bandHalfDeg) continue;
 
                     double t = 0.5 * (1.0 + Math.Cos(Math.PI * diff / bandHalfDeg));
                     byte a = (byte)Math.Round(peakAlpha * t * t);
-                    int idx = (y * size + x) * 4;
-                    pixels[idx] = a;     // Pbgra32 premultiplied white
+                    int idx = (y * bw + x) * 4;
+                    pixels[idx] = a; // Pbgra32 premultiplied white
                     pixels[idx + 1] = a;
                     pixels[idx + 2] = a;
                     pixels[idx + 3] = a;
                 }
             }
 
-            var bmp = BitmapSource.Create(size, size, 96, 96, PixelFormats.Pbgra32, null, pixels, size * 4);
+            var bmp = BitmapSource.Create(bw, bh, 96, 96, PixelFormats.Pbgra32, null, pixels, bw * 4);
             bmp.Freeze();
             _rimSweepBmp = bmp;
             return bmp;
         }
-        private const double HaloBreathPeriodSec = 1.0; // full dim -> bright -> dim = 1s (0.5s each way; use 2.0 for 1s each way)
-        private readonly List<Image> _rimWaveSweeps = new List<Image>();
+        private System.Windows.Shapes.Path _rimSweepOverlay;
+        private RotateTransform _rimSweepRot;
 
         private void StartRimWaveClock()
         {
@@ -732,29 +744,55 @@ namespace SpinWheelApp
                 _rimWaveClock.Stop();
                 _rimWaveClock = null;
             }
-            if (_rimWaveSweeps.Count == 0) return;
-
-            var clock = new Storyboard
+            if (_rimSweepRot != null)
             {
-                Duration = TimeSpan.FromSeconds(RimWavePeriodSec),
-                RepeatBehavior = RepeatBehavior.Forever
+                _rimSweepRot.BeginAnimation(RotateTransform.AngleProperty, null);
+                _rimSweepRot = null;
+            }
+            if (_rimSweepOverlay != null)
+            {
+                _sceneCanvas.Children.Remove(_rimSweepOverlay);
+                _rimSweepOverlay = null;
+            }
+            if (_rimGeometries.Count == 0) return;
+
+            var unionGeo = new GeometryGroup();
+            foreach (var g in _rimGeometries) unionGeo.Children.Add(g);
+            unionGeo.Freeze();
+
+            _rimSweepRot = new RotateTransform(RimWaveStartDeg, WaccaBackground.CenterX, WaccaBackground.CenterY);
+
+            var sweepBrush = new ImageBrush(GetRimSweepBitmap())
+            {
+                ViewportUnits = BrushMappingMode.Absolute,
+                Viewport = new Rect(
+                    WaccaBackground.CenterX + RimCropMinX,
+                    WaccaBackground.CenterY + RimCropMinY,
+                    RimCropW,
+                    RimCropH),
+                Stretch = Stretch.Fill,
+                TileMode = TileMode.None,
+                Transform = _rimSweepRot
             };
 
-            foreach (var sweepImg in _rimWaveSweeps)
+            _rimSweepOverlay = new System.Windows.Shapes.Path
             {
-                var rotAnim = new DoubleAnimation(0.0, -360.0, TimeSpan.FromSeconds(RimWavePeriodSec))
-                {
-                    RepeatBehavior = RepeatBehavior.Forever
-                };
-                Storyboard.SetTarget(rotAnim, sweepImg);
-                Storyboard.SetTargetProperty(rotAnim, new PropertyPath("(UIElement.RenderTransform).(RotateTransform.Angle)"));
-                clock.Children.Add(rotAnim);
-            }
+                Data = unionGeo,
+                Fill = sweepBrush,
+                IsHitTestVisible = false
+            };
+            RenderOptions.SetBitmapScalingMode(_rimSweepOverlay, BitmapScalingMode.Linear);
+            Place(_rimSweepOverlay, 0, 0);
+            Panel.SetZIndex(_rimSweepOverlay, 123);
+            _sceneCanvas.Children.Add(_rimSweepOverlay);
 
-            _rimWaveClock = clock;
-            _rimWaveClock.Begin();
+            var rotAnim = new DoubleAnimation(RimWaveStartDeg, RimWaveStartDeg - 360.0, TimeSpan.FromSeconds(RimWavePeriodSec))
+            {
+                RepeatBehavior = RepeatBehavior.Forever
+            };
+            Timeline.SetDesiredFrameRate(rotAnim, AmbientFps);
+            _rimSweepRot.BeginAnimation(RotateTransform.AngleProperty, rotAnim);
         }
-
         private void StartPulseClock()
         {
             if (_pulseClock != null)
@@ -772,6 +810,8 @@ namespace SpinWheelApp
                 Duration = TimeSpan.FromSeconds(PulsePeriodSeconds),
                 RepeatBehavior = RepeatBehavior.Forever
             };
+            Timeline.SetDesiredFrameRate(clock, AmbientFps);
+
             foreach (var entry in _pulseEntries)
             {
                 var a = new ColorAnimationUsingKeyFrames
@@ -789,7 +829,6 @@ namespace SpinWheelApp
             _pulseClock = clock;
             _pulseClock.Begin();
         }
-
 
         private static void AnimateBrushColor(SolidColorBrush brush, Color to, int ms)
         {
@@ -1255,7 +1294,7 @@ namespace SpinWheelApp
                 bool isCenter = (offset == 0);
 
                 var img = new Image { Stretch = Stretch.Uniform, SnapsToDevicePixels = true };
-                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.Linear);
 
                 // Sweeping diagonal white glint clipped inside each mini box
                 var sheenShift = new TranslateTransform(-0.85, 0);
@@ -1272,11 +1311,6 @@ namespace SpinWheelApp
                 sheenBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 0.70));
                 sheenBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 1.0));
 
-                var sheenOverlay = new Border
-                {
-                    Background = sheenBrush,
-                    IsHitTestVisible = false
-                };
 
                 // Traveling white rim pulse overlaid on top of the mini frame border
                 var travelRim = new Border
@@ -1291,11 +1325,13 @@ namespace SpinWheelApp
 
                 var innerGrid = new Grid();
                 innerGrid.Children.Add(img);
-                innerGrid.Children.Add(sheenOverlay);
                 innerGrid.Children.Add(travelRim);
 
                 var miniTranslate = new TranslateTransform(0, 0);
                 var miniScale = new ScaleTransform(1.0, 1.0);
+                var miniGroup = new TransformGroup();
+                miniGroup.Children.Add(miniScale);
+                miniGroup.Children.Add(miniTranslate);
 
                 var borderStop0 = new GradientStop(isCenter ? GamesAccent : Color.FromRgb(0xCF, 0xDC, 0xFF), 0.0);
                 var borderStop1 = new GradientStop(isCenter ? GamesAccent : Color.FromRgb(0x8A, 0x9E, 0xD0), 0.5);
@@ -1323,7 +1359,7 @@ namespace SpinWheelApp
                     Child = innerGrid,
                     Cursor = Cursors.Hand,
                     RenderTransformOrigin = new Point(0.5, 0.5),
-                    RenderTransform = miniScale
+                    RenderTransform = miniGroup
                 };
                 Place(frame, MiniXs[i] - s / 2.0, MiniYs[i] - s / 2.0);
                 Panel.SetZIndex(frame, isCenter ? 10 : (MiniCenter + 1 - Math.Abs(offset)));
@@ -1411,7 +1447,7 @@ namespace SpinWheelApp
                 bool isCenter = (offset == 0);
 
                 var img = new Image { Stretch = Stretch.Uniform, SnapsToDevicePixels = true };
-                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.Linear);
 
                 // Crisp 5-stop sweeping white sheen (off-left at -0.85, off-right at +1.25)
                 var sheenShift = new TranslateTransform(-0.85, 0);
@@ -1473,9 +1509,6 @@ namespace SpinWheelApp
                     IsHitTestVisible = false
                 };
 
-                var glowStop0 = new GradientStop(Color.FromArgb(0x00, GamesAccent.R, GamesAccent.G, GamesAccent.B), 0.0);
-                var glowStop1 = new GradientStop(Color.FromArgb(0x00, GamesAccent.R, GamesAccent.G, GamesAccent.B), isCenter ? 0.62 : 0.56);
-                var glowStop2 = new GradientStop(Color.FromArgb(0x00, GamesAccent.R, GamesAccent.G, GamesAccent.B), 1.0);
                 var glowBrush = new RadialGradientBrush
                 {
                     GradientOrigin = new Point(0.5, 0.5),
@@ -1483,9 +1516,6 @@ namespace SpinWheelApp
                     RadiusX = isCenter ? 0.54 : 0.55,
                     RadiusY = isCenter ? 0.54 : 0.55
                 };
-                glowBrush.GradientStops.Add(glowStop0);
-                glowBrush.GradientStops.Add(glowStop1);
-                glowBrush.GradientStops.Add(glowStop2);
 
                 var glow = new Border
                 {
@@ -1496,25 +1526,12 @@ namespace SpinWheelApp
                 };
 
                 Border centerHalo = null;
-                SolidColorBrush centerHaloFill = null;
-                DropShadowEffect centerShadow = null;
                 if (isCenter)
                 {
-                    centerHaloFill = new SolidColorBrush(BlendRgb(GamesAccent, Colors.White, 0.45));
-                    centerShadow = new DropShadowEffect
-                    {
-                        Color = GamesAccent,
-                        BlurRadius = 34,
-                        ShadowDepth = 0,
-                        Opacity = 0.95,
-                        RenderingBias = RenderingBias.Performance
-                    };
                     centerHalo = new Border
                     {
-                        Margin = new Thickness(-3),
-                        CornerRadius = new CornerRadius(8),
-                        Background = centerHaloFill,
-                        Effect = centerShadow,
+                        Margin = new Thickness(-22),
+                        CornerRadius = new CornerRadius(18),
                         IsHitTestVisible = false
                     };
                 }
@@ -1572,18 +1589,14 @@ namespace SpinWheelApp
                     Img = img,
                     Translate = translate,
                     Scale = scale,
+                    Glow = glow,
                     BorderStop0 = borderStop0,
                     BorderStop1 = borderStop1,
                     BorderStop2 = borderStop2,
                     BorderSpin = borderSpin,
-                    GlowStop0 = glowStop0,
-                    GlowStop1 = glowStop1,
-                    GlowStop2 = glowStop2,
                     SheenStop = sheenStop,
                     SheenShift = sheenShift,
                     CenterHalo = centerHalo,
-                    CenterHaloFill = centerHaloFill,
-                    CenterShadow = centerShadow,
                     TravelRim = travelRim
                 };
             }
@@ -1691,7 +1704,13 @@ namespace SpinWheelApp
             geo.Freeze();
             return geo;
         }
-
+        private static readonly CubicEase WheelEase = CreateFrozenEase();
+        private static CubicEase CreateFrozenEase()
+        {
+            var e = new CubicEase { EasingMode = EasingMode.EaseOut };
+            e.Freeze();
+            return e;
+        }
         private static void StartBreathingOpacity(UIElement el, double minOp, double maxOp, double periodSec, double delaySec)
         {
             var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
@@ -1703,6 +1722,7 @@ namespace SpinWheelApp
                 RepeatBehavior = RepeatBehavior.Forever,
                 EasingFunction = ease
             };
+            Timeline.SetDesiredFrameRate(anim, AmbientFps);
             el.BeginAnimation(UIElement.OpacityProperty, anim);
         }
 
@@ -1870,20 +1890,7 @@ namespace SpinWheelApp
             root.Children.Add(pulseFill);
 
             // 4) Sweeping sheen clipped to the arc bounds
-            var sweepImg = new Image
-            {
-                Width = 1000,
-                Height = 1000,
-                Source = GetRimSweepBitmap(),
-                RenderTransform = new RotateTransform(0.0, WaccaBackground.CenterX, WaccaBackground.CenterY),
-                IsHitTestVisible = false
-            };
-            RenderOptions.SetBitmapScalingMode(sweepImg, BitmapScalingMode.Linear);
-            var sweepClip = new Canvas { Width = 1000, Height = 1000, Clip = geo, IsHitTestVisible = false };
-            sweepClip.Children.Add(sweepImg);
-            root.Children.Add(sweepClip);
-
-            _rimWaveSweeps.Add(sweepImg);
+            _rimGeometries.Add(geo);
 
             // 5) Hover / press flash layers
             var hoverBrush = new SolidColorBrush(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF));
@@ -2670,24 +2677,24 @@ namespace SpinWheelApp
                 if (animate && animDirection != 0)
                 {
                     double slide = 36.0 * animDirection;
-                    _miniSlots[i].Frame.RenderTransform = _miniSlots[i].Scale;
                     _miniSlots[i].Scale.BeginAnimation(ScaleTransform.ScaleXProperty,
-                        new DoubleAnimation(miniTargetScale * 0.72, miniTargetScale, dur) { EasingFunction = easing });
+                        new DoubleAnimation(miniTargetScale * 0.72, miniTargetScale, dur) { EasingFunction = WheelEase });
                     _miniSlots[i].Scale.BeginAnimation(ScaleTransform.ScaleYProperty,
-                        new DoubleAnimation(miniTargetScale * 0.72, miniTargetScale, dur) { EasingFunction = easing });
-                    _miniSlots[i].Frame.BeginAnimation(Canvas.LeftProperty,
-                        new DoubleAnimation(_miniSlots[i].BaseX + slide, _miniSlots[i].BaseX, dur) { EasingFunction = easing });
+                        new DoubleAnimation(miniTargetScale * 0.72, miniTargetScale, dur) { EasingFunction = WheelEase });
+                    _miniSlots[i].Translate.BeginAnimation(TranslateTransform.XProperty,
+                        new DoubleAnimation(slide, 0.0, dur) { EasingFunction = WheelEase });
                     _miniSlots[i].Frame.BeginAnimation(UIElement.OpacityProperty,
-                        new DoubleAnimation(miniTargetOpacity * 0.35, miniTargetOpacity, dur) { EasingFunction = easing });
+                        new DoubleAnimation(miniTargetOpacity * 0.35, miniTargetOpacity, dur) { EasingFunction = WheelEase });
                 }
                 else
                 {
                     _miniSlots[i].Scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
                     _miniSlots[i].Scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                    _miniSlots[i].Frame.BeginAnimation(Canvas.LeftProperty, null);
+                    _miniSlots[i].Translate.BeginAnimation(TranslateTransform.XProperty, null);
                     _miniSlots[i].Frame.BeginAnimation(UIElement.OpacityProperty, null);
                     _miniSlots[i].Scale.ScaleX = miniTargetScale;
                     _miniSlots[i].Scale.ScaleY = miniTargetScale;
+                    _miniSlots[i].Translate.X = 0.0;
                     Canvas.SetLeft(_miniSlots[i].Frame, _miniSlots[i].BaseX);
                     _miniSlots[i].Frame.Opacity = miniTargetOpacity;
                 }

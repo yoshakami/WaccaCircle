@@ -395,7 +395,7 @@ namespace WaccaCircle
         }
 
         private static sbyte return_val = 0;
-
+        private static readonly LightFrame _reusableFrame = new LightFrame();
         private static sbyte ResetJoystickAndPoll(int button_number, bool[] button_pressed, bool[] button_pressed_on_loop, bool use_joystick = true)
         {
             if (joystick == null)
@@ -463,13 +463,13 @@ namespace WaccaCircle
             {
                 if (WaccaTable.color_anim != 2 && WaccaTable.color_anim != 5)
                 {
-                    LightFrame gradientFrame = new LightFrame { layers = { [0] = WaccaTable.layer0 } };
-                    lights.SendLightFrame(gradientFrame);
+                    _reusableFrame.layers[0] = WaccaTable.layer0;
+                    lights.SendLightFrame(_reusableFrame);
                 }
                 else if (!lights_have_been_sent_once)
                 {
-                    LightFrame gradientFrame = new LightFrame { layers = { [0] = WaccaTable.layer0 } };
-                    lights.SendLightFrame(gradientFrame);
+                    _reusableFrame.layers[0] = WaccaTable.layer0;
+                    lights.SendLightFrame(_reusableFrame);
                     lights_have_been_sent_once = true;
                 }
             }

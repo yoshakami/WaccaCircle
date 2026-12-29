@@ -674,25 +674,12 @@ namespace SpinWheelApp
             RegisterPulseBrush(b, peakColor);
             return b;
         }
-        private sealed class RimWaveTarget
-        {
-            public Image SweepImg;
-            public System.Windows.Shapes.Path HaloPath;
-            public System.Windows.Shapes.Path PulseFill;
-            public double MidDeg;
-        }
 
         private const double RimWavePeriodSec = 4.8; // set to 8.0 for the exact original 0.6s bottom-tab cadence
         private const double RimWaveStartDeg = 117.0; // LeftArrow midpoint (t = 0)
-        private readonly List<RimWaveTarget> _rimWaveTargets = new List<RimWaveTarget>();
         private BitmapSource _rimSweepBmp;
         private Storyboard _rimWaveClock;
 
-        private static double Wrap360(double deg)
-        {
-            double r = deg % 360.0;
-            return r < 0.0 ? r + 360.0 : r;
-        }
 
         private BitmapSource GetRimSweepBitmap()
         {
@@ -735,30 +722,8 @@ namespace SpinWheelApp
             _rimSweepBmp = bmp;
             return bmp;
         }
-
-        private static DoubleAnimationUsingKeyFrames BuildRimPulseAnim(double minOp, double maxOp, double midDeg)
-        {
-            double distCcw = Wrap360(RimWaveStartDeg - midDeg);
-            double tPeak = (distCcw / 360.0) * RimWavePeriodSec;
-            const int steps = 24;
-
-            var anim = new DoubleAnimationUsingKeyFrames
-            {
-                Duration = TimeSpan.FromSeconds(RimWavePeriodSec),
-                RepeatBehavior = RepeatBehavior.Forever
-            };
-            for (int k = 0; k <= steps; k++)
-            {
-                double t = (RimWavePeriodSec * k) / steps;
-                double d = Math.Abs(t - tPeak);
-                if (d > RimWavePeriodSec - d) d = RimWavePeriodSec - d;
-                double wave = Math.Pow(0.5 * (1.0 + Math.Cos(2.0 * Math.PI * d / RimWavePeriodSec)), 2.2);
-                anim.KeyFrames.Add(new LinearDoubleKeyFrame(
-                    minOp + (maxOp - minOp) * wave,
-                    KeyTime.FromTimeSpan(TimeSpan.FromSeconds(t))));
-            }
-            return anim;
-        }
+        private const double HaloBreathPeriodSec = 1.0; // full dim -> bright -> dim = 1s (0.5s each way; use 2.0 for 1s each way)
+        private readonly List<Image> _rimWaveSweeps = new List<Image>();
 
         private void StartRimWaveClock()
         {
@@ -767,7 +732,7 @@ namespace SpinWheelApp
                 _rimWaveClock.Stop();
                 _rimWaveClock = null;
             }
-            if (_rimWaveTargets.Count == 0) return;
+            if (_rimWaveSweeps.Count == 0) return;
 
             var clock = new Storyboard
             {
@@ -775,25 +740,15 @@ namespace SpinWheelApp
                 RepeatBehavior = RepeatBehavior.Forever
             };
 
-            foreach (var target in _rimWaveTargets)
+            foreach (var sweepImg in _rimWaveSweeps)
             {
                 var rotAnim = new DoubleAnimation(0.0, -360.0, TimeSpan.FromSeconds(RimWavePeriodSec))
                 {
                     RepeatBehavior = RepeatBehavior.Forever
                 };
-                Storyboard.SetTarget(rotAnim, target.SweepImg);
+                Storyboard.SetTarget(rotAnim, sweepImg);
                 Storyboard.SetTargetProperty(rotAnim, new PropertyPath("(UIElement.RenderTransform).(RotateTransform.Angle)"));
                 clock.Children.Add(rotAnim);
-
-                var haloAnim = BuildRimPulseAnim(0.25, 0.90, target.MidDeg);
-                Storyboard.SetTarget(haloAnim, target.HaloPath);
-                Storyboard.SetTargetProperty(haloAnim, new PropertyPath(UIElement.OpacityProperty));
-                clock.Children.Add(haloAnim);
-
-                var fillAnim = BuildRimPulseAnim(0.08, 0.78, target.MidDeg);
-                Storyboard.SetTarget(fillAnim, target.PulseFill);
-                Storyboard.SetTargetProperty(fillAnim, new PropertyPath(UIElement.OpacityProperty));
-                clock.Children.Add(fillAnim);
             }
 
             _rimWaveClock = clock;
@@ -1882,9 +1837,9 @@ namespace SpinWheelApp
                 Stroke = FreezeBrush(Color.FromArgb(0x70, glowColor.R, glowColor.G, glowColor.B)),
                 StrokeThickness = 14.0,
                 StrokeLineJoin = PenLineJoin.Round,
-                Opacity = 0.25,
                 IsHitTestVisible = false
             };
+            StartBreathingOpacity(haloPath, 0.25, 0.90, HaloBreathPeriodSec, 0.0);
             root.Children.Add(haloPath);
 
             // 2) Curved translucent body
@@ -1909,9 +1864,9 @@ namespace SpinWheelApp
             {
                 Data = geo,
                 Fill = FreezeBrush(Color.FromArgb(0x66, glowColor.R, glowColor.G, glowColor.B)),
-                Opacity = 0.08,
                 IsHitTestVisible = false
             };
+            StartBreathingOpacity(pulseFill, 0.08, 0.78, HaloBreathPeriodSec, 0.0);
             root.Children.Add(pulseFill);
 
             // 4) Sweeping sheen clipped to the arc bounds
@@ -1928,13 +1883,7 @@ namespace SpinWheelApp
             sweepClip.Children.Add(sweepImg);
             root.Children.Add(sweepClip);
 
-            _rimWaveTargets.Add(new RimWaveTarget
-            {
-                SweepImg = sweepImg,
-                HaloPath = haloPath,
-                PulseFill = pulseFill,
-                MidDeg = midDeg
-            });
+            _rimWaveSweeps.Add(sweepImg);
 
             // 5) Hover / press flash layers
             var hoverBrush = new SolidColorBrush(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF));

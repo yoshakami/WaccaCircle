@@ -64,10 +64,32 @@ namespace SpinWheelApp
         private readonly TranslateTransform _marqueeTr = new TranslateTransform();
         private string _lastMarqueeText = "";
 
-        private Color _accent = Color.FromRgb(0xB8, 0xFF, 0x26);   // jaune-vert sélection WACCA
-        private Color _stamp = Color.FromRgb(0xFF, 0x2D, 0x8F);    // rose 決定
         private double _ringTint = 1.0;                            // 1 = arc-en-ciel complet
         private bool _isRunning = false;
+        private Color _accent = Color.FromRgb(0x80, 0xFF, 0x5A);       // wheel glow (matches SetAccent)
+        private Color _stamp = Color.FromRgb(0xFF, 0x2D, 0x8F);        // rose 決定
+        private Color _themeAccent = Color.FromRgb(0x00, 0x7A, 0xCC);  // Games blue base
+        private Color _themeFooter = Color.FromRgb(0x7C, 0xFF, 0x6B);  // replaces the yellow bar
+
+        // Cached layer refs (refreshed when SetThemeColors runs)
+        private Canvas _bgHost;
+        private Canvas _archHost;
+        private Canvas _deckHost;
+
+        // Mutable stops & brushes driven by SetThemeColors(...)
+        private GradientStop _bgStop0, _bgStop1, _bgStop2;
+        private SolidColorBrush _stripeBrush, _techRingBrush, _divBrush;
+
+        private GradientStop _archStop0, _archStop1, _archStop2, _archStop3, _archStop4;
+        private SolidColorBrush _archStrokeBrush, _archFacetBrush, _capBorderBrush;
+        private GradientStop _capStop0, _capStop1;
+
+        private GradientStop _hwStop0, _hwStop1, _hwStop2;
+        private SolidColorBrush _hwGridBrush;
+
+        private GradientStop _deckStop0, _deckStop1, _deckStop2, _deckStop3;
+        private SolidColorBrush _deckBottomLineBrush;
+        private GradientStop _footStop0, _footStop1;
 
         public WaccaBackground()
         {
@@ -115,6 +137,10 @@ namespace SpinWheelApp
         {
             var bgHost = new Canvas { Width = DesignW, Height = DesignH, IsHitTestVisible = false };
 
+            _bgStop0 = new GradientStop(Color.FromRgb(0x1E, 0x16, 0x4E), 0.0);
+            _bgStop1 = new GradientStop(Color.FromRgb(0x0B, 0x08, 0x24), 0.55);
+            _bgStop2 = new GradientStop(Color.FromRgb(0x04, 0x03, 0x10), 1.0);
+
             var bgBrush = new RadialGradientBrush
             {
                 GradientOrigin = new Point(0.5, 0.28),
@@ -122,10 +148,10 @@ namespace SpinWheelApp
                 RadiusX = 0.65,
                 RadiusY = 0.65
             };
-            bgBrush.GradientStops.Add(new GradientStop(Color.FromRgb(0x1E, 0x16, 0x4E), 0.0));
-            bgBrush.GradientStops.Add(new GradientStop(Color.FromRgb(0x0B, 0x08, 0x24), 0.55));
-            bgBrush.GradientStops.Add(new GradientStop(Color.FromRgb(0x04, 0x03, 0x10), 1.0));
-            bgBrush.Freeze();
+            bgBrush.GradientStops.Add(_bgStop0);
+            bgBrush.GradientStops.Add(_bgStop1);
+            bgBrush.GradientStops.Add(_bgStop2);
+            // do NOT Freeze() - mutated by SetThemeColors()
 
             var baseDisc = new Ellipse
             {
@@ -136,7 +162,7 @@ namespace SpinWheelApp
             Place(baseDisc, CenterX - InnerClipRadius, CenterY - InnerClipRadius);
             bgHost.Children.Add(baseDisc);
 
-            var stripeBrush = FreezeBrush(Color.FromArgb(0x12, 0x6E, 0xA8, 0xFF));
+            _stripeBrush = new SolidColorBrush(Color.FromArgb(0x12, 0x6E, 0xA8, 0xFF));
             for (int x = -300; x < 1200; x += 92)
             {
                 var fig = new PathFigure { StartPoint = new Point(x, 0), IsClosed = true };
@@ -146,18 +172,18 @@ namespace SpinWheelApp
                 var geo = new PathGeometry();
                 geo.Figures.Add(fig);
                 geo.Freeze();
-                bgHost.Children.Add(new Path { Data = geo, Fill = stripeBrush });
+                bgHost.Children.Add(new Path { Data = geo, Fill = _stripeBrush });
             }
 
             double[] techRadii = { 215, 295, 378 };
-            var techBrush = FreezeBrush(Color.FromArgb(0x20, 0x7A, 0xB8, 0xFF));
+            _techRingBrush = new SolidColorBrush(Color.FromArgb(0x20, 0x7A, 0xB8, 0xFF));
             foreach (double r in techRadii)
             {
                 var ring = new Ellipse
                 {
                     Width = r * 2,
                     Height = r * 2,
-                    Stroke = techBrush,
+                    Stroke = _techRingBrush,
                     StrokeThickness = 1.0,
                     Fill = Brushes.Transparent
                 };
@@ -166,7 +192,7 @@ namespace SpinWheelApp
             }
 
             // 12 séparateurs radiaux (alignés sur 12h, sens horaire)
-            var divBrush = FreezeBrush(Color.FromArgb(0x28, 0x96, 0xAA, 0xE6));
+            _divBrush = new SolidColorBrush(Color.FromArgb(0x28, 0x96, 0xAA, 0xE6));
             for (int i = 0; i < 12; i++)
             {
                 double a = i * 30.0 * Math.PI / 180.0 - Math.PI / 2.0;
@@ -178,12 +204,13 @@ namespace SpinWheelApp
                     Y1 = CenterY + r0 * Math.Sin(a),
                     X2 = CenterX + r1 * Math.Cos(a),
                     Y2 = CenterY + r1 * Math.Sin(a),
-                    Stroke = divBrush,
+                    Stroke = _divBrush,
                     StrokeThickness = 1.0
                 });
             }
 
             bgHost.CacheMode = new BitmapCache();
+            _bgHost = bgHost;
             _interior.Children.Add(bgHost);
         }
 
@@ -191,13 +218,19 @@ namespace SpinWheelApp
         {
             var archHost = new Canvas { Width = DesignW, Height = DesignH, IsHitTestVisible = false };
 
+            _archStop0 = new GradientStop(Color.FromArgb(0xD8, 0x05, 0x26, 0x62), 0.0);
+            _archStop1 = new GradientStop(Color.FromArgb(0xEC, 0x00, 0x7A, 0xCC), 0.25);
+            _archStop2 = new GradientStop(Color.FromArgb(0xF0, 0x00, 0xB8, 0xF0), 0.50);
+            _archStop3 = new GradientStop(Color.FromArgb(0xEC, 0x00, 0x7A, 0xCC), 0.75);
+            _archStop4 = new GradientStop(Color.FromArgb(0xD8, 0x05, 0x26, 0x62), 1.0);
+
             var grad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
-            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xD8, 0x05, 0x26, 0x62), 0.0));
-            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xEC, 0x00, 0x7A, 0xCC), 0.25));
-            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xF0, 0x00, 0xB8, 0xF0), 0.50));
-            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xEC, 0x00, 0x7A, 0xCC), 0.75));
-            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xD8, 0x05, 0x26, 0x62), 1.0));
-            grad.Freeze();
+            grad.GradientStops.Add(_archStop0);
+            grad.GradientStops.Add(_archStop1);
+            grad.GradientStops.Add(_archStop2);
+            grad.GradientStops.Add(_archStop3);
+            grad.GradientStops.Add(_archStop4);
+            // do NOT Freeze() - mutated by SetThemeColors()
 
             var topBar = new PathFigure { StartPoint = new Point(40, 290), IsClosed = true };
             topBar.Segments.Add(new QuadraticBezierSegment(new Point(500, 224), new Point(960, 290), true));
@@ -213,14 +246,15 @@ namespace SpinWheelApp
             var topLineGeo = new PathGeometry();
             topLineGeo.Figures.Add(topLineFig);
             topLineGeo.Freeze();
+            _archStrokeBrush = new SolidColorBrush(Color.FromArgb(0xC0, 0xCC, 0xF4, 0xFF));
             archHost.Children.Add(new Path
             {
                 Data = topLineGeo,
-                Stroke = FreezeBrush(Color.FromArgb(0xC0, 0xCC, 0xF4, 0xFF)),
+                Stroke = _archStrokeBrush,
                 StrokeThickness = 2.0
             });
 
-            var facetBrush = FreezeBrush(Color.FromArgb(0x38, 0x03, 0x10, 0x30));
+            _archFacetBrush = new SolidColorBrush(Color.FromArgb(0x38, 0x03, 0x10, 0x30));
             for (int i = 0; i < 6; i++)
             {
                 double x = 145 + i * 124;
@@ -231,39 +265,41 @@ namespace SpinWheelApp
                 var g = new PathGeometry();
                 g.Figures.Add(f);
                 g.Freeze();
-                archHost.Children.Add(new Path { Data = g, Fill = facetBrush });
+                archHost.Children.Add(new Path { Data = g, Fill = _archFacetBrush });
             }
 
+            _capStop0 = new GradientStop(Color.FromArgb(0xE0, 0x0A, 0x0E, 0x26), 0.0);
+            _capStop1 = new GradientStop(Color.FromArgb(0xA0, 0x14, 0x1E, 0x4A), 1.0);
             var capGrad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
-            capGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0xE0, 0x0A, 0x0E, 0x26), 0.0));
-            capGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0xA0, 0x14, 0x1E, 0x4A), 1.0));
-            capGrad.Freeze();
+            capGrad.GradientStops.Add(_capStop0);
+            capGrad.GradientStops.Add(_capStop1);
+            // do NOT Freeze() - mutated by SetThemeColors()
+
+            _capBorderBrush = new SolidColorBrush(Color.FromArgb(0x70, 0xA0, 0xD4, 0xFF));
             var cap = new Border
             {
                 Width = 440,
                 Height = 64,
                 CornerRadius = new CornerRadius(14),
                 Background = capGrad,
-                BorderBrush = FreezeBrush(Color.FromArgb(0x70, 0xA0, 0xD4, 0xFF)),
-                BorderThickness = new Thickness(1.5)
+                BorderBrush = _capBorderBrush,
+                BorderThickness = new Thickness(1.5),
+                Child = new TextBlock
+                {
+                    Text = "WaccaCircle",
+                    FontSize = 20, // bump to 22-24 if you want it slightly larger
+                    FontWeight = FontWeights.Bold,
+                    Foreground = FreezeBrush(Color.FromRgb(0xE8, 0xF2, 0xFF)),
+                    TextAlignment = TextAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
             };
             Place(cap, CenterX - 220, 132);
             archHost.Children.Add(cap);
 
-            // ÉTAPE 1 : la « barre bleue verticale parasite » (badgeBar cyan 10x38) est supprimée.
-            var headerLabel = new TextBlock
-            {
-                Text = "WACCA LAUNCHER",
-                FontSize = 20,
-                FontWeight = FontWeights.Bold,
-                Foreground = FreezeBrush(Color.FromRgb(0xE8, 0xF2, 0xFF)),
-                TextAlignment = TextAlignment.Center,
-                Width = 320
-            };
-            Place(headerLabel, CenterX - 160, 144);
-            archHost.Children.Add(headerLabel);
-
             archHost.CacheMode = new BitmapCache();
+            _archHost = archHost;
             _interior.Children.Add(archHost);
         }
 
@@ -271,19 +307,22 @@ namespace SpinWheelApp
         {
             var hwHost = new Canvas { Width = DesignW, Height = DesignH, IsHitTestVisible = false };
 
+            _hwStop0 = new GradientStop(Color.FromArgb(0xD8, 0x05, 0x09, 0x1C), 0.0);
+            _hwStop1 = new GradientStop(Color.FromArgb(0xB8, 0x10, 0x16, 0x38), 0.5);
+            _hwStop2 = new GradientStop(Color.FromArgb(0xDC, 0x06, 0x08, 0x18), 1.0);
             var bandGrad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
-            bandGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0xD8, 0x05, 0x09, 0x1C), 0.0));
-            bandGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0xB8, 0x10, 0x16, 0x38), 0.5));
-            bandGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0xDC, 0x06, 0x08, 0x18), 1.0));
-            bandGrad.Freeze();
+            bandGrad.GradientStops.Add(_hwStop0);
+            bandGrad.GradientStops.Add(_hwStop1);
+            bandGrad.GradientStops.Add(_hwStop2);
+            // do NOT Freeze()
 
             var band = new Rectangle { Width = DesignW, Height = 276, Fill = bandGrad };
             Place(band, 0, 358);
             hwHost.Children.Add(band);
 
-            var gridLine = FreezeBrush(Color.FromArgb(0x1E, 0x8A, 0xB8, 0xFF));
+            _hwGridBrush = new SolidColorBrush(Color.FromArgb(0x1E, 0x8A, 0xB8, 0xFF));
             for (int y = 398; y <= 598; y += 50)
-                hwHost.Children.Add(new Line { X1 = 0, Y1 = y, X2 = DesignW, Y2 = y, Stroke = gridLine, StrokeThickness = 1.0 });
+                hwHost.Children.Add(new Line { X1 = 0, Y1 = y, X2 = DesignW, Y2 = y, Stroke = _hwGridBrush, StrokeThickness = 1.0 });
 
             var railBrush = FreezeBrush(Color.FromArgb(0xEC, 0xF0, 0xF6, 0xFF));
             var railTop = new Rectangle { Width = DesignW, Height = 4, Fill = railBrush };
@@ -345,18 +384,23 @@ namespace SpinWheelApp
         {
             var deckHost = new Canvas { Width = DesignW, Height = DesignH, IsHitTestVisible = false };
 
+            _deckStop0 = new GradientStop(_themeFooter, 0.0);
+            _deckStop1 = new GradientStop(Lerp(_themeFooter, Colors.Black, 0.12), 0.44);
+            _deckStop2 = new GradientStop(Color.FromRgb(0x2B, 0x13, 0x52), 0.54);
+            _deckStop3 = new GradientStop(Color.FromRgb(0x11, 0x09, 0x28), 1.0);
+
             var barBg = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
-            barBg.GradientStops.Add(new GradientStop(Color.FromRgb(0xFF, 0xDF, 0x00), 0.0));
-            barBg.GradientStops.Add(new GradientStop(Color.FromRgb(0xFF, 0xD2, 0x00), 0.44));
-            barBg.GradientStops.Add(new GradientStop(Color.FromRgb(0x2B, 0x13, 0x52), 0.54));
-            barBg.GradientStops.Add(new GradientStop(Color.FromRgb(0x11, 0x09, 0x28), 1.0));
-            barBg.Freeze();
+            barBg.GradientStops.Add(_deckStop0);
+            barBg.GradientStops.Add(_deckStop1);
+            barBg.GradientStops.Add(_deckStop2);
+            barBg.GradientStops.Add(_deckStop3);
+            // do NOT Freeze()
 
             var deckRect = new Rectangle { Width = DesignW, Height = 52, Fill = barBg };
             Place(deckRect, 0, 714);
             deckHost.Children.Add(deckRect);
 
-            var yellowAccent = FreezeBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+            var stripeAccent = FreezeBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
             for (int x = 80; x < 480; x += 48)
             {
                 var f = new PathFigure { StartPoint = new Point(x, 714), IsClosed = true };
@@ -366,19 +410,26 @@ namespace SpinWheelApp
                 var g = new PathGeometry();
                 g.Figures.Add(f);
                 g.Freeze();
-                deckHost.Children.Add(new Path { Data = g, Fill = yellowAccent });
+                deckHost.Children.Add(new Path { Data = g, Fill = stripeAccent });
             }
 
             deckHost.Children.Add(new Line
             {
-                X1 = 0, Y1 = 714, X2 = DesignW, Y2 = 714,
+                X1 = 0,
+                Y1 = 714,
+                X2 = DesignW,
+                Y2 = 714,
                 Stroke = FreezeBrush(Color.FromArgb(0xB0, 0xFF, 0xFF, 0xFF)),
                 StrokeThickness = 1.5
             });
+            _deckBottomLineBrush = new SolidColorBrush(Color.FromArgb(0x90, 0x00, 0xD4, 0xFF));
             deckHost.Children.Add(new Line
             {
-                X1 = 0, Y1 = 766, X2 = DesignW, Y2 = 766,
-                Stroke = FreezeBrush(Color.FromArgb(0x90, 0x00, 0xD4, 0xFF)),
+                X1 = 0,
+                Y1 = 766,
+                X2 = DesignW,
+                Y2 = 766,
+                Stroke = _deckBottomLineBrush,
                 StrokeThickness = 1.5
             });
 
@@ -402,12 +453,12 @@ namespace SpinWheelApp
             Place(spectrumPill, 536, 733);
             deckHost.Children.Add(spectrumPill);
 
-            // STEP 2 : le footer était quasi opaque (0xF0 / 0xFA) et masquait le décor.
-            // On abaisse fortement l'alpha pour que la géométrie sous-jacente transparaisse.
+            _footStop0 = new GradientStop(Color.FromArgb(0x6E, 0x16, 0x0A, 0x36), 0.0);
+            _footStop1 = new GradientStop(Color.FromArgb(0x8A, 0x0B, 0x04, 0x1C), 1.0);
             var footGrad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
-            footGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0x6E, 0x16, 0x0A, 0x36), 0.0));
-            footGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0x8A, 0x0B, 0x04, 0x1C), 1.0));
-            footGrad.Freeze();
+            footGrad.GradientStops.Add(_footStop0);
+            footGrad.GradientStops.Add(_footStop1);
+            // do NOT Freeze()
 
             var footerRect = new Rectangle { Width = DesignW, Height = 200, Fill = footGrad };
             Place(footerRect, 0, 766);
@@ -429,6 +480,7 @@ namespace SpinWheelApp
             BuildLowerHalfGeometry(deckHost);
 
             deckHost.CacheMode = new BitmapCache();
+            _deckHost = deckHost;
             _interior.Children.Add(deckHost);
         }
 
@@ -784,6 +836,109 @@ namespace SpinWheelApp
             if (_highwayGlowLineTop != null) _highwayGlowLineTop.Background = railBrush;
             if (_highwayGlowLineBottom != null) _highwayGlowLineBottom.Background = railBrush;
         }
+        /// <summary>
+        /// Applies separate colors per mode:
+        /// - accent: base color for the arch, backdrop, header cap, highway band, and footer tint
+        ///           (dark & bright shades are derived automatically via HSV scaling).
+        /// - footer: replaces the left half of the yellow footer bar.
+        /// - glow:   wheel glow & highway rail accent.
+        /// </summary>
+        public void SetThemeColors(Color accent, Color footer, Color glow)
+        {
+            _themeAccent = accent;
+            _themeFooter = footer;
+
+            // 1) Interior radial backdrop & decorative lines
+            if (_bgStop0 != null) _bgStop0.Color = ScaleSv(accent, 0.72, 0.38);
+            if (_bgStop1 != null) _bgStop1.Color = ScaleSv(accent, 0.78, 0.18);
+            if (_bgStop2 != null) _bgStop2.Color = ScaleSv(accent, 0.80, 0.08);
+            if (_stripeBrush != null) _stripeBrush.Color = WithAlpha(Lerp(accent, Colors.White, 0.45), 0x12);
+            if (_techRingBrush != null) _techRingBrush.Color = WithAlpha(Lerp(accent, Colors.White, 0.50), 0x20);
+            if (_divBrush != null) _divBrush.Color = WithAlpha(Lerp(accent, Colors.White, 0.58), 0x28);
+
+            // 2) Top curved ribbon arch & "WaccaCircle" header cap
+            Color archEdge = ScaleSv(accent, 1.0, 0.48);
+            Color archMid = accent;
+            Color archCenter = ScaleSv(accent, 1.0, 1.35, 0.18);
+
+            if (_archStop0 != null) _archStop0.Color = WithAlpha(archEdge, 0xD8);
+            if (_archStop1 != null) _archStop1.Color = WithAlpha(archMid, 0xEC);
+            if (_archStop2 != null) _archStop2.Color = WithAlpha(archCenter, 0xF0);
+            if (_archStop3 != null) _archStop3.Color = WithAlpha(archMid, 0xEC);
+            if (_archStop4 != null) _archStop4.Color = WithAlpha(archEdge, 0xD8);
+
+            if (_archStrokeBrush != null) _archStrokeBrush.Color = WithAlpha(ScaleSv(accent, 0.30, 1.60, 0.65), 0xC0);
+            if (_archFacetBrush != null) _archFacetBrush.Color = WithAlpha(ScaleSv(accent, 0.90, 0.20), 0x38);
+            if (_capStop0 != null) _capStop0.Color = WithAlpha(ScaleSv(accent, 0.74, 0.19), 0xE0);
+            if (_capStop1 != null) _capStop1.Color = WithAlpha(ScaleSv(accent, 0.74, 0.36), 0xA0);
+            if (_capBorderBrush != null) _capBorderBrush.Color = WithAlpha(ScaleSv(accent, 0.40, 1.50, 0.55), 0x70);
+
+            // 3) Horizontal highway band
+            if (_hwStop0 != null) _hwStop0.Color = WithAlpha(ScaleSv(accent, 0.72, 0.14), 0xD8);
+            if (_hwStop1 != null) _hwStop1.Color = WithAlpha(ScaleSv(accent, 0.72, 0.28), 0xB8);
+            if (_hwStop2 != null) _hwStop2.Color = WithAlpha(ScaleSv(accent, 0.74, 0.12), 0xDC);
+            if (_hwGridBrush != null) _hwGridBrush.Color = WithAlpha(Lerp(accent, Colors.White, 0.52), 0x1E);
+
+            // 4) Bottom footer bar (replaces yellow) & lower deck tint
+            if (_deckStop0 != null) _deckStop0.Color = footer;
+            if (_deckStop1 != null) _deckStop1.Color = Lerp(footer, Colors.Black, 0.12);
+            if (_deckStop2 != null) _deckStop2.Color = ScaleSv(accent, 0.78, 0.40);
+            if (_deckStop3 != null) _deckStop3.Color = ScaleSv(accent, 0.78, 0.20);
+            if (_deckBottomLineBrush != null) _deckBottomLineBrush.Color = WithAlpha(ScaleSv(accent, 0.85, 1.35, 0.15), 0x90);
+
+            if (_footStop0 != null) _footStop0.Color = WithAlpha(ScaleSv(accent, 0.82, 0.27), 0x6E);
+            if (_footStop1 != null) _footStop1.Color = WithAlpha(ScaleSv(accent, 0.85, 0.14), 0x8A);
+
+            // Force BitmapCache surfaces to re-rasterize with the updated colors
+            RefreshCache(_bgHost);
+            RefreshCache(_archHost);
+            RefreshCache(_deckHost);
+
+            // 5) Center halo + highway glow lines
+            SetAccent(glow);
+        }
+
+        private static void RefreshCache(UIElement host)
+        {
+            if (host == null) return;
+            host.CacheMode = null;
+            host.CacheMode = new BitmapCache();
+            host.InvalidateVisual();
+        }
+
+        private static Color WithAlpha(Color c, byte alpha)
+        {
+            return Color.FromArgb(alpha, c.R, c.G, c.B);
+        }
+
+        private static Color ScaleSv(Color c, double satMult, double valMult, double whiteMix = 0.0)
+        {
+            double r = c.R / 255.0, g = c.G / 255.0, b = c.B / 255.0;
+            double max = Math.Max(r, Math.Max(g, b));
+            double min = Math.Min(r, Math.Min(g, b));
+            double d = max - min;
+
+            double h = 0.0;
+            if (d > 1e-6)
+            {
+                if (max == r) h = 60.0 * (((g - b) / d) % 6.0);
+                else if (max == g) h = 60.0 * (((b - r) / d) + 2.0);
+                else h = 60.0 * (((r - g) / d) + 4.0);
+                if (h < 0.0) h += 360.0;
+            }
+
+            double s = (max <= 1e-6) ? 0.0 : (d / max);
+            double v = max;
+
+            s = Math.Max(0.0, Math.Min(1.0, s * satMult));
+            v = Math.Max(0.0, Math.Min(1.0, v * valMult));
+
+            Color outCol = HsvToColor(h, s, v);
+            if (whiteMix > 0.0)
+                outCol = Lerp(outCol, Colors.White, whiteMix);
+            return outCol;
+        }
+
 
         /// <summary>Recolore les branches du sunburst.</summary>
         public void SetStampColor(Color stampColor)

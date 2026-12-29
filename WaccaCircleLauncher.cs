@@ -401,7 +401,7 @@ namespace SpinWheelApp
                 slot.SheenShift.BeginAnimation(TranslateTransform.XProperty, null);
                 if (slot.TravelRim != null) slot.TravelRim.BeginAnimation(UIElement.OpacityProperty, null);
 
-                if (i >= 1 && i <= 5)
+                if (i >= 1 && i <= 5 && i != 3)
                 {
                     int k = i - 1;
                     double tStart = k * slotStepSec;
@@ -673,6 +673,131 @@ namespace SpinWheelApp
             var b = new SolidColorBrush(baseColor);
             RegisterPulseBrush(b, peakColor);
             return b;
+        }
+        private sealed class RimWaveTarget
+        {
+            public Image SweepImg;
+            public System.Windows.Shapes.Path HaloPath;
+            public System.Windows.Shapes.Path PulseFill;
+            public double MidDeg;
+        }
+
+        private const double RimWavePeriodSec = 4.8; // set to 8.0 for the exact original 0.6s bottom-tab cadence
+        private const double RimWaveStartDeg = 117.0; // LeftArrow midpoint (t = 0)
+        private readonly List<RimWaveTarget> _rimWaveTargets = new List<RimWaveTarget>();
+        private BitmapSource _rimSweepBmp;
+        private Storyboard _rimWaveClock;
+
+        private static double Wrap360(double deg)
+        {
+            double r = deg % 360.0;
+            return r < 0.0 ? r + 360.0 : r;
+        }
+
+        private BitmapSource GetRimSweepBitmap()
+        {
+            if (_rimSweepBmp != null) return _rimSweepBmp;
+
+            const int size = 500;
+            const double half = size * 0.5;
+            const double scale = size / 1000.0;
+            const double rIn = 396.0 * scale;   // covers Confirm (400) and all other tabs (402..442)
+            const double rOut = 448.0 * scale;
+            const double bandHalfDeg = 32.0;    // 64 deg smooth curved beam
+            const byte peakAlpha = 0x98;
+
+            var pixels = new byte[size * size * 4];
+            for (int y = 0; y < size; y++)
+            {
+                double dy = (y + 0.5) - half;
+                for (int x = 0; x < size; x++)
+                {
+                    double dx = (x + 0.5) - half;
+                    double r = Math.Sqrt(dx * dx + dy * dy);
+                    if (r < rIn || r > rOut) continue;
+
+                    double angDeg = Math.Atan2(dy, dx) * 180.0 / Math.PI;
+                    double diff = Math.Abs(((angDeg - RimWaveStartDeg + 540.0) % 360.0) - 180.0);
+                    if (diff >= bandHalfDeg) continue;
+
+                    double t = 0.5 * (1.0 + Math.Cos(Math.PI * diff / bandHalfDeg));
+                    byte a = (byte)Math.Round(peakAlpha * t * t);
+                    int idx = (y * size + x) * 4;
+                    pixels[idx] = a;     // Pbgra32 premultiplied white
+                    pixels[idx + 1] = a;
+                    pixels[idx + 2] = a;
+                    pixels[idx + 3] = a;
+                }
+            }
+
+            var bmp = BitmapSource.Create(size, size, 96, 96, PixelFormats.Pbgra32, null, pixels, size * 4);
+            bmp.Freeze();
+            _rimSweepBmp = bmp;
+            return bmp;
+        }
+
+        private static DoubleAnimationUsingKeyFrames BuildRimPulseAnim(double minOp, double maxOp, double midDeg)
+        {
+            double distCcw = Wrap360(RimWaveStartDeg - midDeg);
+            double tPeak = (distCcw / 360.0) * RimWavePeriodSec;
+            const int steps = 24;
+
+            var anim = new DoubleAnimationUsingKeyFrames
+            {
+                Duration = TimeSpan.FromSeconds(RimWavePeriodSec),
+                RepeatBehavior = RepeatBehavior.Forever
+            };
+            for (int k = 0; k <= steps; k++)
+            {
+                double t = (RimWavePeriodSec * k) / steps;
+                double d = Math.Abs(t - tPeak);
+                if (d > RimWavePeriodSec - d) d = RimWavePeriodSec - d;
+                double wave = Math.Pow(0.5 * (1.0 + Math.Cos(2.0 * Math.PI * d / RimWavePeriodSec)), 2.2);
+                anim.KeyFrames.Add(new LinearDoubleKeyFrame(
+                    minOp + (maxOp - minOp) * wave,
+                    KeyTime.FromTimeSpan(TimeSpan.FromSeconds(t))));
+            }
+            return anim;
+        }
+
+        private void StartRimWaveClock()
+        {
+            if (_rimWaveClock != null)
+            {
+                _rimWaveClock.Stop();
+                _rimWaveClock = null;
+            }
+            if (_rimWaveTargets.Count == 0) return;
+
+            var clock = new Storyboard
+            {
+                Duration = TimeSpan.FromSeconds(RimWavePeriodSec),
+                RepeatBehavior = RepeatBehavior.Forever
+            };
+
+            foreach (var target in _rimWaveTargets)
+            {
+                var rotAnim = new DoubleAnimation(0.0, -360.0, TimeSpan.FromSeconds(RimWavePeriodSec))
+                {
+                    RepeatBehavior = RepeatBehavior.Forever
+                };
+                Storyboard.SetTarget(rotAnim, target.SweepImg);
+                Storyboard.SetTargetProperty(rotAnim, new PropertyPath("(UIElement.RenderTransform).(RotateTransform.Angle)"));
+                clock.Children.Add(rotAnim);
+
+                var haloAnim = BuildRimPulseAnim(0.25, 0.90, target.MidDeg);
+                Storyboard.SetTarget(haloAnim, target.HaloPath);
+                Storyboard.SetTargetProperty(haloAnim, new PropertyPath(UIElement.OpacityProperty));
+                clock.Children.Add(haloAnim);
+
+                var fillAnim = BuildRimPulseAnim(0.08, 0.78, target.MidDeg);
+                Storyboard.SetTarget(fillAnim, target.PulseFill);
+                Storyboard.SetTargetProperty(fillAnim, new PropertyPath(UIElement.OpacityProperty));
+                clock.Children.Add(fillAnim);
+            }
+
+            _rimWaveClock = clock;
+            _rimWaveClock.Begin();
         }
 
         private void StartPulseClock()
@@ -1030,6 +1155,7 @@ namespace SpinWheelApp
             BuildSettingsModeBadge();
             BuildEmptyOverlay();
             StartPulseClock();
+            StartRimWaveClock();
         }
 
         // ==================================================================
@@ -1756,9 +1882,9 @@ namespace SpinWheelApp
                 Stroke = FreezeBrush(Color.FromArgb(0x70, glowColor.R, glowColor.G, glowColor.B)),
                 StrokeThickness = 14.0,
                 StrokeLineJoin = PenLineJoin.Round,
+                Opacity = 0.25,
                 IsHitTestVisible = false
             };
-            StartBreathingOpacity(haloPath, 0.25, 0.90, 2.4, pulseDelaySec);
             root.Children.Add(haloPath);
 
             // 2) Curved translucent body
@@ -1783,13 +1909,32 @@ namespace SpinWheelApp
             {
                 Data = geo,
                 Fill = FreezeBrush(Color.FromArgb(0x66, glowColor.R, glowColor.G, glowColor.B)),
+                Opacity = 0.08,
                 IsHitTestVisible = false
             };
-            StartBreathingOpacity(pulseFill, 0.08, 0.78, 2.4, pulseDelaySec);
             root.Children.Add(pulseFill);
 
             // 4) Sweeping sheen clipped to the arc bounds
-            root.Children.Add(MakeArcSheenLayer(geo, Colors.White, 3.8, pulseDelaySec, 0x58));
+            var sweepImg = new Image
+            {
+                Width = 1000,
+                Height = 1000,
+                Source = GetRimSweepBitmap(),
+                RenderTransform = new RotateTransform(0.0, WaccaBackground.CenterX, WaccaBackground.CenterY),
+                IsHitTestVisible = false
+            };
+            RenderOptions.SetBitmapScalingMode(sweepImg, BitmapScalingMode.Linear);
+            var sweepClip = new Canvas { Width = 1000, Height = 1000, Clip = geo, IsHitTestVisible = false };
+            sweepClip.Children.Add(sweepImg);
+            root.Children.Add(sweepClip);
+
+            _rimWaveTargets.Add(new RimWaveTarget
+            {
+                SweepImg = sweepImg,
+                HaloPath = haloPath,
+                PulseFill = pulseFill,
+                MidDeg = midDeg
+            });
 
             // 5) Hover / press flash layers
             var hoverBrush = new SolidColorBrush(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF));
